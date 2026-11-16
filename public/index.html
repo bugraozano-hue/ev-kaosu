@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Ev Kaosu - Modüler Parti Oyunu</title>
+    <style>
+        * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+        body { margin: 0; overflow: hidden; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #0f121a; color: white; }
+
+        #damage-flash {
+            position: fixed; inset: 0; pointer-events: none; z-index: 80;
+            box-shadow: inset 0 0 80px rgba(230, 57, 70, 0);
+            transition: box-shadow 0.15s ease;
+        }
+
+        /* 1. LOBİ VE MODERATÖR EKRANI */
+        #lobby-overlay {
+            position: fixed; inset: 0; z-index: 100;
+            background: radial-gradient(circle at 50% 20%, rgba(32, 40, 68, 0.96), rgba(10, 12, 20, 0.99));
+            display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+            padding: 16px 22px; overflow-y: auto; backdrop-filter: blur(10px);
+        }
+        .lobby-header { text-align: center; }
+        .lobby-title {
+            font-size: 36px; font-weight: 900; letter-spacing: 2px; margin: 0;
+            background: linear-gradient(90deg, #ffb703, #ff006e, #00d2ff);
+            -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+        }
+        .lobby-sub { font-size: 13px; color: #a0aec0; margin-top: 4px; font-weight: 600; }
+
+        #char-grid {
+            display: grid; grid-template-columns: repeat(4, 1fr); gap: 11px;
+            width: 100%; max-width: 1040px; margin: 8px 0;
+        }
+        @media (max-width: 820px) {
+            #char-grid { grid-template-columns: repeat(2, 1fr); }
+            .lobby-title { font-size: 25px; }
+        }
+        .char-card {
+            background: linear-gradient(145deg, #1b2234, #121724);
+            border: 2px solid #2d3748; border-radius: 14px; padding: 10px 12px;
+            cursor: pointer; transition: all 0.2s ease; display: flex; flex-direction: column; gap: 3px;
+            box-shadow: 0 6px 16px rgba(0,0,0,0.45);
+        }
+        .char-card:hover { transform: translateY(-3px); border-color: #718096; }
+        .char-card.selected {
+            border-color: #ffb703; background: linear-gradient(145deg, #283048, #192032);
+            box-shadow: 0 0 20px rgba(255, 183, 3, 0.45);
+        }
+        .char-card-top { display: flex; justify-content: space-between; align-items: center; }
+        .char-name { font-size: 15.5px; font-weight: 900; color: #fff; }
+        .char-icon { font-size: 22px; }
+        .char-title { font-size: 11px; color: #ffb703; font-weight: 800; text-transform: uppercase; }
+        .char-item { font-size: 11px; color: #cbd5e0; }
+        .char-ult {
+            margin-top: 4px; font-size: 10.5px; color: #ffcad4;
+            background: rgba(217, 4, 41, 0.18); padding: 4px 7px; border-radius: 6px;
+            border-left: 3px solid #ff006e; font-weight: 700;
+        }
+        .char-perk {
+            margin-top: 2px; font-size: 10.5px; color: #80ed99;
+            background: rgba(82, 183, 136, 0.14); padding: 3px 7px; border-radius: 6px;
+            border-left: 3px solid #52b788; font-weight: 700;
+        }
+
+        #moderator-panel {
+            width: 100%; max-width: 1040px;
+            background: rgba(20, 26, 40, 0.95); border: 2px solid #3a86ff;
+            border-radius: 16px; padding: 12px 18px;
+            display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+        }
+        .mod-badge { background: #3a86ff; color: #fff; padding: 5px 10px; border-radius: 8px; font-size: 12px; font-weight: 900; }
+        .mod-setting { display: flex; flex-direction: column; gap: 4px; }
+        .mod-setting label { font-size: 11px; color: #a0aec0; font-weight: 800; text-transform: uppercase; }
+        .mod-setting select {
+            background: #121622; color: #fff; border: 1px solid #4a5568;
+            padding: 8px 12px; border-radius: 8px; font-weight: bold; font-size: 13px; cursor: pointer;
+        }
+        #btn-launch-game {
+            background: linear-gradient(90deg, #52b788, #2b9348); color: #fff;
+            padding: 12px 26px; border-radius: 12px; border: none;
+            font-size: 15.5px; font-weight: 900; cursor: pointer;
+        }
+
+        /* 2. 10 SANİYE GERİ SAYIM EKRANI */
+        #countdown-overlay {
+            position: fixed; inset: 0; z-index: 90;
+            background: rgba(10, 12, 20, 0.84); backdrop-filter: blur(5px);
+            display: none; flex-direction: column; align-items: center; justify-content: center;
+            padding: 20px; text-align: center;
+        }
+        #briefing-card {
+            width: 100%; max-width: 520px;
+            background: linear-gradient(145deg, #1f263d, #121624);
+            border: 3px solid #ffb703; border-radius: 20px; padding: 24px 28px;
+        }
+        .brief-tag {
+            display: inline-block; background: #ffb703; color: #111;
+            font-weight: 900; font-size: 12px; padding: 4px 12px; border-radius: 20px; margin-bottom: 10px;
+        }
+        #brief-title { font-size: 25px; font-weight: 900; color: #fff; margin: 6px 0 12px 0; }
+        #brief-desc { font-size: 14.5px; color: #e2e8f0; line-height: 1.5; margin-bottom: 16px; }
+        #countdown-number { font-size: 68px; font-weight: 900; color: #80ed99; margin: 4px 0; }
+        .brief-foot { font-size: 12.5px; color: #a0aec0; font-weight: 600; }
+
+        /* 3. OYUN İÇİ HUD VE ALARM */
+        #hud-top-center {
+            position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+            display: none; align-items: center; gap: 12px; z-index: 20;
+            background: rgba(16, 20, 32, 0.92); padding: 6px 18px; border-radius: 30px; border: 2px solid #ffb800;
+        }
+        #timeDisplay { font-size: 22px; font-weight: 900; color: #ffb800; }
+        .hud-divider { width: 2px; height: 20px; background: rgba(255,255,255,0.2); }
+        #currentRoomName { font-size: 13px; font-weight: 800; color: #00d2ff; }
+        #team-score-box { display: none; align-items: center; gap: 8px; font-size: 14px; font-weight: 900; }
+        .score-blue { color: #48cae4; }
+        .score-red { color: #ff5a5f; }
+
+        #heldItemText {
+            position: absolute; top: 58px; left: 50%; transform: translateX(-50%);
+            background: rgba(0,0,0,0.85); padding: 5px 16px; border-radius: 16px;
+            font-size: 12.5px; font-weight: bold; color: #80ed99; z-index: 18; display: none; white-space: nowrap;
+        }
+        #alarm-banner {
+            position: absolute; top: 92px; left: 50%; transform: translateX(-50%);
+            background: linear-gradient(90deg, rgba(217, 4, 41, 0.96), rgba(155, 34, 38, 0.96));
+            border: 2px solid #fff; color: #fff; padding: 10px 24px; border-radius: 30px;
+            font-size: 13.5px; font-weight: 900; z-index: 35; display: none; text-align: center;
+        }
+
+        #mission-card {
+            position: absolute; top: 12px; right: 12px; width: 275px;
+            background: linear-gradient(145deg, rgba(24, 28, 44, 0.94), rgba(14, 17, 28, 0.94));
+            border: 2px solid #ffb800; border-radius: 14px; padding: 9px 12px; z-index: 18; display: none;
+        }
+        #mission-header { display: flex; justify-content: space-between; font-size: 11px; font-weight: 900; color: #ffb800; margin-bottom: 3px; }
+        #mission-title { font-size: 13.5px; font-weight: 900; color: #fff; margin-bottom: 3px; }
+        #mission-desc { font-size: 11px; color: #cbd5e0; line-height: 1.3; margin-bottom: 7px; }
+        .progress-bg { width: 100%; height: 14px; background: #111; border-radius: 8px; overflow: hidden; border: 1px solid #444; position: relative; }
+        #mission-bar { width: 0%; height: 100%; background: linear-gradient(90deg, #52b788, #80ed99); transition: width 0.25s; }
+        #mission-pct { position: absolute; top: -1px; left: 0; right: 0; text-align: center; font-size: 10px; font-weight: 900; color: #fff; }
+        #sabotage-btn {
+            margin-top: 7px; width: 100%; padding: 7px; border-radius: 8px; border: none;
+            background: linear-gradient(90deg, #d90429, #ff006e); color: #fff;
+            font-weight: 900; font-size: 11.5px; display: none; cursor: pointer;
+        }
+
+        /* 4. RAUNT SONU EKRANI */
+        #gameover-overlay {
+            position: fixed; inset: 0; z-index: 95; background: rgba(10, 13, 22, 0.92);
+            display: none; flex-direction: column; align-items: center; justify-content: center; padding: 20px; text-align: center;
+        }
+        #gameover-box {
+            width: 100%; max-width: 660px; background: linear-gradient(145deg, #1b2236, #111622);
+            border: 3px solid #ffb703; border-radius: 22px; padding: 24px;
+        }
+        #winner-title { font-size: 28px; font-weight: 900; color: #ffb703; margin: 0 0 6px 0; }
+        #winner-reason { font-size: 14.5px; color: #80ed99; font-weight: bold; margin-bottom: 16px; }
+        #mvp-table { width: 100%; border-collapse: collapse; margin-bottom: 18px; font-size: 12.5px; }
+        #mvp-table th { background: #283149; color: #ffb703; padding: 8px; text-align: left; }
+        #mvp-table td { padding: 7px 8px; border-bottom: 1px solid #2d3748; text-align: left; }
+        .gameover-actions { display: flex; justify-content: center; gap: 14px; flex-wrap: wrap; }
+        .go-btn { padding: 12px 22px; border-radius: 12px; border: none; font-size: 14px; font-weight: 900; cursor: pointer; color: #fff; }
+        #btn-rematch { background: linear-gradient(90deg, #52b788, #2b9348); }
+        #btn-back-lobby { background: linear-gradient(90deg, #3a86ff, #0077b6); }
+
+        /* 5. MOBİL DOKUNMATİK KONTROLLER */
+        #joystick-zone {
+            position: absolute; bottom: 22px; left: 22px; width: 130px; height: 130px; border-radius: 50%;
+            background: rgba(215, 218, 226, 0.22); border: 3px solid rgba(255,255,255,0.35);
+            z-index: 20; display: none; align-items: center; justify-content: center; touch-action: none;
+        }
+        #joystick-knob {
+            width: 52px; height: 52px; border-radius: 50%;
+            background: radial-gradient(circle at 35% 35%, #ffffff, #cbd5e0); border: 2px solid #2b2d42; pointer-events: none;
+        }
+        #action-buttons {
+            position: absolute; bottom: 18px; right: 18px; width: 245px; height: 210px; z-index: 20; display: none; pointer-events: none;
+        }
+        .act-btn {
+            position: absolute; border-radius: 50%; border: 3px solid #111; color: #fff; font-weight: 900;
+            text-shadow: 0 2px 0 #000; cursor: pointer; pointer-events: auto;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            box-shadow: 0 6px 14px rgba(0,0,0,0.5);
+        }
+        #btn-vur { top: 10px; right: 4px; width: 76px; height: 76px; background: radial-gradient(circle at 35% 30%, #ff5a5f, #c81d25); font-size: 17px; }
+        #btn-kos { bottom: 4px; left: 10px; width: 74px; height: 74px; background: radial-gradient(circle at 35% 30%, #48cae4, #0077b6); font-size: 17px; }
+        #btn-tut { bottom: 0; right: 0; width: 90px; height: 90px; background: radial-gradient(circle at 35% 30%, #80ed99, #2b9348); font-size: 16px; line-height: 1.05; }
+        #btn-super {
+            top: 4px; left: 72px; width: 78px; height: 78px;
+            background: radial-gradient(circle at 35% 30%, #b5179e, #7209b7);
+            border: 3px solid #ffb703; font-size: 13px; line-height: 1.05;
+        }
+        #btn-birak {
+            top: 52px; left: 0px; width: 76px; height: 76px;
+            background: radial-gradient(circle at 35% 30%, #ffd166, #f77f00);
+            font-size: 13px; line-height: 1.05; display: none; border: 3px solid #fff;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="damage-flash"></div>
+
+    <!-- 1. GİRİŞ LOBİSİ -->
+    <div id="lobby-overlay">
+        <div class="lobby-header">
+            <h1 class="lobby-title">🏠 EV KAOSU</h1>
+            <div class="lobby-sub">Karakterini Seç • Süper Gücünü Gör • Kaçak Çayını İç ve Evi Birbirine Kat!</div>
+        </div>
+        <div id="char-grid"></div>
+        <div id="moderator-panel">
+            <div><span class="mod-badge">👑 MODERATÖR LOBİ AYARLARI</span></div>
+            <div class="mod-setting">
+                <label>Oyun Modu Seçimi</label>
+                <select id="lobbyModeSelect">
+                    <option value="team">⚔️ Takım Savaşı (Mavi vs Kırmızı - Rastgele Takımlar)</option>
+                    <option value="hybrid" selected>🎲 Karma Kaos (Gizli Görevler + 1 Hain Sabotajcı)</option>
+                    <option value="risk">🃏 Sadece Gizli Görev Yarışı (Risk Modu)</option>
+                    <option value="sabotage">🕵️‍♂️ Sabotajcı Modu (İçerideki Hain Sensin!)</option>
+                </select>
+            </div>
+            <div class="mod-setting">
+                <label>Raunt Süresi</label>
+                <select id="lobbyTimeSelect">
+                    <option value="90">⏱️ 90 Saniye (Hızlı Kaos)</option>
+                    <option value="120" selected>⏱️ 120 Saniye (İdeal Süre)</option>
+                    <option value="180">⏱️ 180 Saniye (Uzun Strateji)</option>
+                </select>
+            </div>
+            <button id="btn-launch-game">🚀 HERKES HAZIR — OYUNU BAŞLAT!</button>
+        </div>
+    </div>
+
+    <!-- 2. 10 SANİYE GERİ SAYIM -->
+    <div id="countdown-overlay">
+        <div id="briefing-card">
+            <span class="brief-tag" id="brief-role-tag">🔒 GİZLİ ZAFER KARTIN</span>
+            <h2 id="brief-title">Görev Yükleniyor...</h2>
+            <p id="brief-desc">Açıklama...</p>
+            <div id="countdown-number">10</div>
+            <div class="brief-foot">Oyun alanı hazırlanıyor... Hazırlığını yap, kavga başlıyor!</div>
+        </div>
+    </div>
+
+    <!-- 3. OYUN İÇİ HUD -->
+    <div id="hud-top-center">
+        <span id="timeDisplay">02:00</span>
+        <div class="hud-divider"></div>
+        <div id="team-score-box">
+            <span class="score-blue" id="scoreBlueText">🔵 MAVİ: 0</span>
+            <span>vs</span>
+            <span class="score-red" id="scoreRedText">0 :KIRMIZI 🔴</span>
+            <div class="hud-divider"></div>
+        </div>
+        <span id="currentRoomName">SALON</span>
+    </div>
+    <div id="heldItemText">Canın: 100 HP | Eşya Al [E], Yere Diz [G], Vur [F], Süper Güç [R], Sabotaj/Tamir [Q]</div>
+    <div id="alarm-banner">🚨 DİKKAT: BİR OYUNCU GİZLİ GÖREVİNİ BİTİRMEK ÜZERE!</div>
+
+    <div id="mission-card">
+        <div id="mission-header">
+            <span id="mission-header-label">🃏 GİZLİ GÖREVİN</span>
+            <span id="mission-badge" style="color:#80ed99;">AKTİF</span>
+        </div>
+        <div id="mission-title">...</div>
+        <div id="mission-desc">...</div>
+        <div class="progress-bg">
+            <div id="mission-bar"></div>
+            <div id="mission-pct">0 / 100 (%0)</div>
+        </div>
+        <button id="sabotage-btn">⚡ SABOTAJ / TAMİR [Q]</button>
+    </div>
+
+    <!-- 4. RAUNT SONU EKRANI -->
+    <div id="gameover-overlay">
+        <div id="gameover-box">
+            <h2 id="winner-title">🏆 RAUNT BİTTİ!</h2>
+            <div id="winner-reason">Kazanan açıklaması...</div>
+            <table id="mvp-table">
+                <thead>
+                    <tr>
+                        <th>Karakter</th>
+                        <th>Takım / Gizli Görevi</th>
+                        <th>Skor / İlerleme</th>
+                        <th>Durum</th>
+                    </tr>
+                </thead>
+                <tbody id="mvp-tbody"></tbody>
+            </table>
+            <div class="gameover-actions">
+                <button class="go-btn" id="btn-rematch">🔄 YENİ RAUNT (YENİDEN DAĞIT)</button>
+                <button class="go-btn" id="btn-back-lobby">🏠 LOBİYE DÖN (AYARLARI DEĞİŞTİR)</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 5. MOBİL VE KLAVYE KONTROLLERİ -->
+    <div id="joystick-zone"><div id="joystick-knob"></div></div>
+    <div id="action-buttons">
+        <button class="act-btn" id="btn-birak">📦 DİZ<br><span style="font-size:11px;">Bırak [G]</span></button>
+        <button class="act-btn" id="btn-super"><span id="super-btn-title">⚡ SÜPER</span><span id="super-btn-sub" style="font-size:10.5px; color:#ffd166;">Hazır [R]</span></button>
+        <button class="act-btn" id="btn-vur">VUR</button>
+        <button class="act-btn" id="btn-kos">KOŞ</button>
+        <button class="act-btn" id="btn-tut">TUT<br><span style="font-size:11px;">Al [E]</span></button>
+    </div>
+
+    <!-- KÜTÜPHANELER -->
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/DRACOLoader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/libs/meshopt_decoder.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+
+    <!-- MODÜLER OYUN DOSYALARIMIZ -->
+    <script src="harita.js"></script>
+    <script src="karakterler.js"></script>
+    <script src="gorevler.js"></script>
+    <script src="oyun.js"></script>
+</body>
+</html>
