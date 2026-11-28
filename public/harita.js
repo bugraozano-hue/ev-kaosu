@@ -319,12 +319,12 @@ const STATION_DEFS = [
 ];
 STATION_DEFS.forEach(buildHealStation);
 
-// 4. 3D FİZİKSEL SABOTAJ NOKTALARI (ŞALTER PANOSU, SU VANASI, YÜKSEK VOLTAJ PRİZİ)
+// 4. 3D FİZİKSEL SABOTAJ NOKTALARI (UÇ KÖŞELER: OYUN ODASI, BANYO, MUTFAK)
 const sabotageNodes = [];
 const SABOTAGE_DEFS = [
-    { id: 'breaker', name: '⚡ Elektrik Şalter Panosu', room: 'KORİDOR / ANTRE', x: -3.5, z: -5.4, color: 0xffb703 },
-    { id: 'valve',   name: '🚰 Ana Su Vanası & Musluk', room: 'BANYO',           x: -5.2, z: -12.0, color: 0x00d2ff },
-    { id: 'socket',  name: '🔌 Yüksek Voltaj Prizi',    room: 'OYUN ODASI',      x: -21.2, z: 4.5,  color: 0xff006e }
+    { id: 'breaker', name: '⚡ Elektrik Şalter Panosu', room: 'OYUN ODASI', x: -21.1, z: 4.5,   color: 0xffb703 },
+    { id: 'valve',   name: '🚰 Ana Su Vanası',          room: 'BANYO',      x: -5.1,  z: -16.8, color: 0x00d2ff },
+    { id: 'socket',  name: '🔥 Doğalgaz Kombisi & Priz', room: 'MUTFAK',     x: 21.1,  z: -8.5,  color: 0xff006e }
 ];
 
 SABOTAGE_DEFS.forEach(def => {
@@ -337,23 +337,26 @@ SABOTAGE_DEFS.forEach(def => {
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03; g.add(ring);
 
     if (def.id === 'breaker') {
-        const box = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.25, 0.35), new THREE.MeshStandardMaterial({ color: 0x4a5568, metalness: 0.5 }));
+        const box = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.25, 0.95), new THREE.MeshStandardMaterial({ color: 0x4a5568, metalness: 0.5 }));
         box.position.y = 1.35; g.add(box);
-        const lever = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.45, 0.25), new THREE.MeshStandardMaterial({ color: 0xe63946 }));
-        lever.position.set(0, 1.35, 0.2); g.add(lever);
+        const lever = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.45, 0.2), new THREE.MeshStandardMaterial({ color: 0xe63946 }));
+        lever.position.set(0.22, 1.35, 0); g.add(lever);
     } else if (def.id === 'valve') {
         const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 1.65, 12), new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.6 }));
         pipe.position.y = 0.82; g.add(pipe);
         const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.07, 10, 20), new THREE.MeshStandardMaterial({ color: 0xd90429 }));
-        wheel.position.set(0.22, 1.15, 0); wheel.rotation.y = Math.PI / 2; g.add(wheel);
+        wheel.position.set(0, 1.15, 0.22); g.add(wheel);
     } else {
-        const panel = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.85, 0.85), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
-        panel.position.y = 0.9; g.add(panel);
-        const led = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), new THREE.MeshBasicMaterial({ color: 0xff006e }));
-        led.position.set(0.24, 1.0, 0); g.add(led);
+        // Mutfak Doğalgaz Kombisi & Yüksek Voltaj Paneli
+        const boiler = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.35, 0.9), new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.3 }));
+        boiler.position.y = 1.35; g.add(boiler);
+        const screen = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.25, 0.4), new THREE.MeshBasicMaterial({ color: 0x00f5d4 }));
+        screen.position.set(-0.26, 1.45, 0); g.add(screen);
+        const led = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), new THREE.MeshBasicMaterial({ color: 0xff006e }));
+        led.position.set(-0.26, 1.1, 0); g.add(led);
     }
 
-    const banner = createStationBanner(def.name, "Yaklaş & Etkileşime Geç [Q]");
+    const banner = createStationBanner(def.name, "Yaklaş & Kurcala [Q] (3 sn)");
     g.add(banner.sprite);
     scene.add(g);
 
@@ -365,7 +368,7 @@ SABOTAGE_DEFS.forEach(def => {
     arrow.visible = false;
     scene.add(arrow);
 
-    sabotageNodes.push({ ...def, group: g, ring, banner, arrow, isBroken: false });
+    sabotageNodes.push({ ...def, group: g, ring, banner, arrow, isBroken: false, nodeCooldown: 0 });
 });
 
 const healPopEffects = [];

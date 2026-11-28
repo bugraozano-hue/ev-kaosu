@@ -1,5 +1,5 @@
 // ============================================================================
-// MODÜL 3: GİZLİ GÖREVLER, TAKIM SAVAŞI, %80 ALARM VE FİZİKSEL SABOTAJ / TAMİR
+// MODÜL 3: 3 AŞAMALI KOMBO GÖREVLER, CEZA SİSTEMİ & MERKEZİ KAOS PUANI FORMÜLÜ
 // ============================================================================
 
 let gameState = 'LOBBY';
@@ -10,6 +10,7 @@ let roundInterval = null;
 let myTeam = null;
 let blueTeamScore = 0;
 let redTeamScore = 0;
+let myChaosScore = 0;
 
 let alarmTargetType = null;
 let alarmTargetBot = null;
@@ -18,218 +19,426 @@ let myThrowOutCount = 0, myHealsUsedCount = 0, mySabotageCount = 0, myKitchenAlo
 let blackoutTimer = 0, floodTimer = 0, reverseCtrlTimer = 0, sabotageCooldown = 0;
 let myAlerted80 = false;
 
+// 6. AŞAMA: MERKEZİ KAOS PUANI FORMÜLÜ KATSAYILARI
+const CHAOS_WEIGHTS = {
+    throws: 15,
+    drinks: 20,
+    sabotages: 40,
+    knockouts: 50,
+    stagesCleared: 100,
+    terraceThrows: 150,
+    missionsCompleted: 300,
+    terraceDeaths: -50
+};
+window.CHAOS_WEIGHTS = CHAOS_WEIGHTS;
+
+function createEmptyStats() {
+    return {
+        throws: 0,
+        drinks: 0,
+        sabotages: 0,
+        knockouts: 0,
+        stagesCleared: 0,
+        terraceThrows: 0,
+        missionsCompleted: 0,
+        terraceDeaths: 0,
+        slips: 0
+    };
+}
+
+window.createEmptyStats = createEmptyStats;
+window.myStats = createEmptyStats();
+
+// Tek merkezli Kaos Puanı hesaplayıcı (Puan 0'ın altına düşmez)
+window.calculateChaosScore = function(stats) {
+    if (!stats) return 0;
+    const raw =
+        (stats.throws || 0) * CHAOS_WEIGHTS.throws +
+        (stats.drinks || 0) * CHAOS_WEIGHTS.drinks +
+        (stats.sabotages || 0) * CHAOS_WEIGHTS.sabotages +
+        (stats.knockouts || 0) * CHAOS_WEIGHTS.knockouts +
+        (stats.stagesCleared || 0) * CHAOS_WEIGHTS.stagesCleared +
+        (stats.terraceThrows || 0) * CHAOS_WEIGHTS.terraceThrows +
+        (stats.missionsCompleted || 0) * CHAOS_WEIGHTS.missionsCompleted +
+        (stats.terraceDeaths || 0) * CHAOS_WEIGHTS.terraceDeaths;
+    return Math.max(0, raw);
+};
+
+// Canlı Kaos Puanı HUD Rozeti
+function updateLiveChaosBadge() {
+    let badge = document.getElementById('live-chaos-badge');
+    if (!badge) {
+        badge = document.createElement('div');
+        badge.id = 'live-chaos-badge';
+        badge.style.cssText = `
+            position: fixed; top: 14px; left: 16px; z-index: 60;
+            background: rgba(15, 18, 28, 0.9); border: 2px solid #ffb703;
+            color: #fff; font-family: system-ui, sans-serif; font-weight: 900;
+            font-size: 13.5px; padding: 7px 14px; border-radius: 12px;
+            box-shadow: 0 4px 16px rgba(0,0,0,0.55); pointer-events: none; display: none;
+        `;
+        document.body.appendChild(badge);
+    }
+    badge.style.display = (gameState === 'PLAYING') ? 'block' : 'none';
+    badge.innerHTML = `🔥 KAOS PUANI: <span style="color:#80ed99;">${myChaosScore}</span>`;
+}
+
+// Takım skorlarını tüm oyuncu ve botların formül puanlarından tam senkronize hesapla
+window.recalculateTeamScores = function() {
+    let bSum = 0, rSum = 0;
+    if (myTeam === 'BLUE') bSum += myChaosScore;
+    else if (myTeam === 'RED') rSum += myChaosScore;
+
+    if (typeof npcBots !== 'undefined') {
+        npcBots.forEach(b => {
+            const sc = b.chaosScore || 0;
+            if (b.team === 'BLUE') bSum += sc;
+            else if (b.team === 'RED') rSum += sc;
+        });
+    }
+    blueTeamScore = bSum;
+    redTeamScore = rSum;
+    updateTeamScoreUI();
+};
+
+// Oyuncu istatistiği ekle ve Kaos Puanını formülle güncelle
+window.recordPlayerStat = function(statKey, amount = 1, reasonText = '') {
+    if (!window.myStats) window.myStats = createEmptyStats();
+    window.myStats[statKey] = (window.myStats[statKey] || 0) + amount;
+
+    const prevScore = myChaosScore;
+    myChaosScore = window.calculateChaosScore(window.myStats);
+    window.myChaosScore = myChaosScore;
+    const diff = myChaosScore - prevScore;
+
+    window.recalculateTeamScores();
+    updateLiveChaosBadge();
+
+    if (reasonText) {
+        const heldEl = document.getElementById('heldItemText');
+        if (heldEl) {
+            const signText = diff >= 0 ? `+${diff}` : `${diff}`;
+            const icon = diff >= 0 ? '🔥' : '💀';
+            heldEl.innerText = `${icon} ${signText} KAOS PUANI: ${reasonText} (Toplam: ${myChaosScore})`;
+        }
+    }
+};
+
+// Bot istatistiği ekle ve Kaos Puanını formülle güncelle
+window.recordBotStat = function(bot, statKey, amount = 1) {
+    if (!bot) return;
+    if (!bot.stats) bot.stats = createEmptyStats();
+    bot.stats[statKey] = (bot.stats[statKey] || 0) + amount;
+    bot.chaosScore = window.calculateChaosScore(bot.stats);
+    window.recalculateTeamScores();
+};
+
+// Geriye dönük uyumluluk sarmalayıcısı
+window.addChaosPoints = function(points, team, reasonText) {
+    if (team === 'PLAYER') {
+        myChaosScore = Math.max(0, myChaosScore + points);
+        window.myChaosScore = myChaosScore;
+        updateLiveChaosBadge();
+        if (reasonText) {
+            const heldEl = document.getElementById('heldItemText');
+            if (heldEl) heldEl.innerText = `🔥 ${points >= 0 ? '+' : ''}${points} KAOS PUANI: ${reasonText} (Toplam: ${myChaosScore})`;
+        }
+    }
+    window.recalculateTeamScores();
+};
+
+// 3 AŞAMALI ZİNCİRLEME KOMBO GÖREV HAVUZU
 const MISSIONS = [
     {
-        id: 'hoarder',
-        title: '📦 Ağır İstifçi (Yatak Odası)',
-        desc: 'Yatak Odası\'na en az 2\'si Ağır Eşya (Klozet/Kanepe/Yatak/Buzdolabı) olmak üzere toplam 5 eşya taşı ve diz ([G] / 📦 DİZ)!',
+        id: 'combo_demolition',
+        title: '💥 AĞIR YIKIM EKİBİ',
+        desc: 'Eşya fırlat, sabotaj yap ve rakipleri terastan at!',
+        isCombo: true,
         isSaboteur: false,
-        evaluate: () => {
-            let total = 0, heavyCount = 0;
-            worldItems.forEach(it => {
-                const px = it.group.position.x, pz = it.group.position.z;
-                if (px >= -22 && px <= -6 && pz >= -18 && pz <= -6 && it !== heldItem) {
-                    total++;
-                    if (it.weight === 'heavy') heavyCount++;
-                }
-            });
-            const validProgress = Math.min(total, 3 + Math.min(2, heavyCount));
-            return { current: validProgress, target: 5, unit: 'Eşya' };
-        }
+        stages: [
+            { title: '1/3: Eşya Bombardımanı', desc: 'Yerden 4 eşya kap ve fırlat [E]', type: 'THROW_ITEM', target: 4, progress: 0 },
+            { title: '2/3: Çifte Sabotaj', desc: '2 kez sabotaj panosu kurcala (Banyo/Mutfak/Oyun) [Q]', type: 'SABOTAGE', target: 2, progress: 0 },
+            { title: '3/3: Terastan İnfaz!', desc: '2 rakibi bayıltıp Dar Terastan aşağı at!', type: 'TERRACE_THROW', target: 2, progress: 0 }
+        ]
     },
     {
-        id: 'turf_king',
-        title: '👑 Mutlak Bölge Hakimi (Mutfak)',
-        desc: 'Mutfak\'ta 75 sn TEK BAŞINA kal! (DİKKAT: Mutfak\'ın 2 kapısı var ve Mutfak\'tan dışarı çıkarsan sayacın 0\'a SIFIRLANIR!)',
+        id: 'combo_tea_baron',
+        title: '🍵 KAÇAK ÇAY BARONU',
+        desc: 'Çay iç, rakipleri bayılt ve terastan uğurla!',
+        isCombo: true,
         isSaboteur: false,
-        evaluate: () => ({ current: Math.floor(myKitchenAloneSeconds), target: 75, unit: 'sn' })
+        stages: [
+            { title: '1/3: Çifte Demleme', desc: 'Mutfak veya Kış Bahçesinden 2 kez Çay/Kahve iç', type: 'DRINK_TEA', target: 2, progress: 0 },
+            { title: '2/3: Meydan Dayağı', desc: 'Yumruk, eşya veya süper güçle 3 rakibi bayılt', type: 'KNOCKOUT', target: 3, progress: 0 },
+            { title: '3/3: Terastan Uğurlama', desc: '1 rakibi Dar Terastan aşağı at!', type: 'TERRACE_THROW', target: 1, progress: 0 }
+        ]
     },
     {
-        id: 'barricade_master',
-        title: '🚧 Koridor Darbesi (Barikat)',
-        desc: 'Evdeki kapı geçişlerinin önüne sarı [📦 DİZ] veya [G] tuşuyla 3 adet Ağır/Orta eşya bırakarak kapıları trafiğe kapat!',
+        id: 'combo_chaos_agent',
+        title: '🕵️‍♂️ KAOS AJANI PROTOKOLÜ',
+        desc: 'Sistemleri çökert, eşya yağdır ve balkondan uçur!',
+        isCombo: true,
         isSaboteur: false,
-        evaluate: () => {
-            let count = 0;
-            worldItems.forEach(it => { if (it.isBarricade) count++; });
-            return { current: Math.min(3, count), target: 3, unit: 'Barikat' };
-        }
+        stages: [
+            { title: '1/3: Sistem Çökertme', desc: '2 kez sabotaj panosunu 3 sn kurcala [Q]', type: 'SABOTAGE', target: 2, progress: 0 },
+            { title: '2/3: Cephane Yağmuru', desc: '5 kez eşya fırlat [E]', type: 'THROW_ITEM', target: 5, progress: 0 },
+            { title: '3/3: Balkondan Uçur!', desc: '2 baygın rakibi Dar Terastan aşağı at!', type: 'TERRACE_THROW', target: 2, progress: 0 }
+        ]
     },
     {
-        id: 'tea_monopoly',
-        title: '🍵 Kaçak Çay & Kahve Tekeli',
-        desc: 'Evdeki Şifa İstasyonlarını (Kaçak Çay, Türk Kahvesi, Enerji, Ecza) rakiplerinden önce tüketerek toplam 4 kez iç!',
+        id: 'combo_brawler',
+        title: '🥊 EVİN AĞIR ABİSİ',
+        desc: 'Rakipleri indir, doping yap ve terası temizle!',
+        isCombo: true,
         isSaboteur: false,
-        evaluate: () => ({ current: Math.min(4, myHealsUsedCount), target: 4, unit: 'İkram' })
-    },
-    {
-        id: 'tech_vandal',
-        title: '📺 Siber Vandal (Teknoloji İmha)',
-        desc: 'Evdeki elektronik eşyalardan (Tüplü TV, Plazma TV, Mikrodalga, Klavye) 3 tanesini kucakla ve Dar Teras\'a taşıyıp bırak!',
-        isSaboteur: false,
-        evaluate: () => {
-            let c = 0;
-            worldItems.forEach(it => {
-                if (it.isTech && it.group.position.z >= 12 && it.group.position.x >= -1.5 && it.group.position.x <= 6.5) c++;
-            });
-            return { current: Math.min(3, c), target: 3, unit: 'Cihaz' };
-        }
-    },
-    {
-        id: 'saboteur',
-        title: '🕵️‍♂️ GİZLİ ROL: EV SABOTAJCISI',
-        desc: 'Ayağındaki okları takip edip Şalter, Su Vanası veya Priz\'in yanına giderek [Q] ile 2 kez Sabotaj yap VE 1 kişiyi Teras\'tan aşağı at!',
-        isSaboteur: true,
-        evaluate: () => {
-            const p = Math.min(2, mySabotageCount) + Math.min(1, myThrowOutCount);
-            return { current: p, target: 3, unit: 'Kaos' };
-        }
+        stages: [
+            { title: '1/3: Seri Nakavt', desc: '3 rakibi bayılt (Yumruk/Eşya/Süper Güç)', type: 'KNOCKOUT', target: 3, progress: 0 },
+            { title: '2/3: Doping Zamanı', desc: 'Mutfak veya Kış Bahçesinden 2 kez Çay/Kahve iç', type: 'DRINK_TEA', target: 2, progress: 0 },
+            { title: '3/3: Teras Temizliği', desc: '2 baygın rakibi Dar Terastan aşağı at!', type: 'TERRACE_THROW', target: 2, progress: 0 }
+        ]
     }
 ];
 
 const BOT_MISSION_NAMES = [
-    "📦 Ağır İstifçi (Yatak Odası)",
-    "👑 Bölge Hakimi (Salon)",
-    "🚧 Kapı Barikatçısı",
-    "🍵 Kaçak Çay Tekeli",
-    "📺 Siber Vandal",
-    "🚽 Klozet Koleksiyoncusu",
-    "🕵️‍♂️ Ev Sabotajcısı"
+    "💥 Ağır Yıkım Ekibi",
+    "🍵 Kaçak Çay Baronu",
+    "🕵️‍♂️ Kaos Ajanı",
+    "🥊 Evin Ağır Abisi",
+    "🚀 Teras Temizlikçisi"
 ];
 
-let activeMission = MISSIONS[0];
+let activeMission = JSON.parse(JSON.stringify(MISSIONS[0]));
+activeMission.currentStage = 0;
 let alarmTimeout = null;
+
+window.areTeammates = function(teamA, teamB) {
+    if (currentMode === 'solo' || currentMode === 'ffa') return false;
+    if (!teamA || !teamB || teamA === 'NONE' || teamB === 'NONE') return false;
+    return teamA === teamB;
+};
+
+// 6. AŞAMA: TERASTAN ATILMA CEZASI (OYUNCU GÖREVİ 0/3 SIFIRLA + -50 KAOS PUANI)
+window.resetPlayerMissionPenalty = function(attackerName) {
+    if (activeMission && activeMission.stages) {
+        activeMission.currentStage = 0;
+        activeMission.stages.forEach(s => { s.progress = 0; });
+    }
+    myAlerted80 = false;
+
+    if (alarmTargetType === 'PLAYER') {
+        alarmTargetType = null;
+        const banner = document.getElementById('alarm-banner');
+        if (banner) banner.style.display = 'none';
+    }
+
+    const who = attackerName ? `${attackerName} seni terastan attı!` : 'Dar Terastan aşağı düştün!';
+    window.recordPlayerStat('terraceDeaths', 1, `${who} Görevler 0/3 SIFIRLANDI!`);
+    updateMissionUI();
+};
+
+// 6. AŞAMA: TERASTAN ATILMA CEZASI (BOT GÖREVİ 0/3 SIFIRLA + -50 KAOS PUANI)
+window.resetBotMissionPenalty = function(bot) {
+    if (!bot) return;
+    if (bot.p5Mission && bot.p5Mission.stages) {
+        bot.p5Mission.currentStage = 0;
+        bot.p5Mission.stages.forEach(s => { s.progress = 0; });
+        bot.p5AlarmTriggered = false;
+        bot.missionTitle = `${bot.p5Mission.title} [1/3]`;
+        bot.missionProgress = 0;
+    }
+
+    if (alarmTargetType === 'BOT' && alarmTargetBot === bot) {
+        alarmTargetType = null;
+        alarmTargetBot = null;
+        const banner = document.getElementById('alarm-banner');
+        if (banner) banner.style.display = 'none';
+    }
+
+    window.recordBotStat(bot, 'terraceDeaths', 1);
+};
 
 function trigger80PercentAlarm(actorName, roomName, targetType, botRef = null) {
     alarmTargetType = targetType;
     alarmTargetBot = botRef;
 
     const banner = document.getElementById('alarm-banner');
-    banner.innerText = `🚨 ALARM: ${actorName.toUpperCase()} GÖREVİNİ BİTİRMEK ÜZERE (%80+)! | Bölge: ${roomName} — BÜTÜN EV ONA SALDIRIYOR!`;
-    banner.style.display = 'block';
-    playSoundEffect('alarm');
+    if (banner) {
+        banner.innerText = `🚨 KIRMIZI ALARM: ${actorName.toUpperCase()} SON AŞAMADA (2/3)! | Bölge: ${roomName} — BÜTÜN EV ONA SALDIRIYOR!`;
+        banner.style.display = 'block';
+    }
+    if (typeof playSoundEffect === 'function') playSoundEffect('alarm');
 
-    npcBots.forEach(b => {
-        if (b !== botRef && b.knockedTimer <= 0) {
-            b.actor.hud.redraw(b.hp, `😡 HEDEF: ${actorName}!`, b.team);
-        }
-    });
+    if (typeof npcBots !== 'undefined') {
+        npcBots.forEach(b => {
+            if (b !== botRef && b.knockedTimer <= 0 && (!b.respawnTimer || b.respawnTimer <= 0) && !window.areTeammates(b.team, targetType === 'PLAYER' ? myTeam : botRef?.team)) {
+                b.actor.hud.redraw(b.hp, `🚨 DURDUR: ${actorName}!`, b.team);
+            }
+        });
+    }
 
     if (alarmTimeout) clearTimeout(alarmTimeout);
     alarmTimeout = setTimeout(() => {
-        banner.style.display = 'none';
-    }, 8000);
+        if (banner) banner.style.display = 'none';
+    }, 9000);
 }
 
 function updateTeamScoreUI() {
-    document.getElementById('scoreBlueText').innerText = `🔵 MAVİ: ${blueTeamScore}`;
-    document.getElementById('scoreRedText').innerText = `${redTeamScore} :KIRMIZI 🔴`;
+    const blueEl = document.getElementById('scoreBlueText');
+    const redEl = document.getElementById('scoreRedText');
+    if (blueEl) blueEl.innerText = `🔵 MAVİ: ${blueTeamScore}`;
+    if (redEl) redEl.innerText = `${redTeamScore} :KIRMIZI 🔴`;
 }
+
+// TEK MERKEZLİ GÖREV İLERLETİCİ
+window.registerComboAction = function(actionType, amount = 1) {
+    if (gameState !== 'PLAYING') return;
+    if (currentMode === 'team') {
+        updateMissionUI();
+        return;
+    }
+    if (!activeMission || !activeMission.stages) return;
+
+    const stgIdx = activeMission.currentStage || 0;
+    const stg = activeMission.stages[stgIdx];
+    if (!stg || stg.type !== actionType) return;
+
+    stg.progress = Math.min(stg.target, (stg.progress || 0) + amount);
+
+    if (stg.progress >= stg.target) {
+        activeMission.currentStage++;
+        window.recordPlayerStat('stagesCleared', 1, `${stgIdx + 1}. Görev Aşaması Tamamlandı!`);
+        if (typeof playSoundEffect === 'function') playSoundEffect('go');
+
+        if (activeMission.currentStage === 2 && !myAlerted80) {
+            myAlerted80 = true;
+            const myRoom = (typeof getRoomInfoAt === 'function' && myActor?.rootGroup)
+                ? (getRoomInfoAt(myActor.rootGroup.position.x, myActor.rootGroup.position.z)?.name || 'EV')
+                : 'EV';
+            trigger80PercentAlarm(myActor?.displayName || 'Oyuncu', myRoom, 'PLAYER', null);
+        }
+
+        if (activeMission.currentStage >= 3) {
+            window.recordPlayerStat('missionsCompleted', 1, '3/3 KOMBO GÖREV TAMAMLANDI!');
+            updateMissionUI();
+            endRound(myActor?.displayName || 'Oyuncu', `"${activeMission.title}" 3 aşamalı zincirleme görevini %100 tamamlayarak zafere ulaştı!`);
+            return;
+        }
+    }
+
+    updateMissionUI();
+};
 
 function updateMissionUI() {
     if (gameState !== 'PLAYING') return;
+    updateLiveChaosBadge();
+
+    const barEl = document.getElementById('mission-bar');
+    const pctEl = document.getElementById('mission-pct');
+    const titleEl = document.getElementById('mission-title');
+    const descEl = document.getElementById('mission-desc');
 
     if (currentMode === 'team') {
         const myScore = myTeam === 'BLUE' ? blueTeamScore : redTeamScore;
-        const targetScore = 5;
-        const pct = Math.min(100, Math.round((myScore / targetScore) * 100));
-        document.getElementById('mission-bar').style.width = pct + '%';
-        document.getElementById('mission-pct').innerText = `Takım Skoru: ${myScore} / ${targetScore} Eleme`;
-        if (blueTeamScore >= targetScore) endRound('🔵 MAVİ TAKIM', 'Karşı takımdan 5 kişiyi Dar Teras\'tan aşağı atarak meydan savaşını kazandı!');
-        else if (redTeamScore >= targetScore) endRound('🔴 KIRMIZI TAKIM', 'Karşı takımdan 5 kişiyi Dar Teras\'tan aşağı atarak meydan savaşını kazandı!');
+        const pct = Math.min(100, Math.round((myScore / 600) * 100));
+        if (barEl) barEl.style.width = pct + '%';
+        if (pctEl) pctEl.innerText = `Takım Kaos Puanı: ${myScore}`;
         return;
     }
 
-    const res = activeMission.evaluate();
-    const pct = Math.min(100, Math.round((res.current / res.target) * 100));
-    document.getElementById('mission-bar').style.width = pct + '%';
-    document.getElementById('mission-pct').innerText = `${res.current} / ${res.target} ${res.unit} (%${pct})`;
+    if (!activeMission || !activeMission.stages) return;
 
-    if (pct >= 80 && pct < 100 && !myAlerted80) {
-        myAlerted80 = true;
-        const myRoom = getRoomInfoAt(myActor.rootGroup.position.x, myActor.rootGroup.position.z).name;
-        trigger80PercentAlarm(myActor.displayName, myRoom, 'PLAYER', null);
+    const stgIdx = activeMission.currentStage || 0;
+    if (stgIdx >= 3) {
+        if (titleEl) titleEl.innerText = `🏆 ${activeMission.title} (3/3 BİTTİ!)`;
+        if (descEl) descEl.innerText = `Tebrikler! Tüm aşamaları tamamladın!`;
+        if (barEl) barEl.style.width = '100%';
+        if (pctEl) pctEl.innerText = `3/3 TAMAMLANDI (%100)`;
+        return;
     }
 
-    if (pct >= 100) {
-        endRound(myActor.displayName, `"${activeMission.title}" gizli görevini %100 tamamlayarak zafere ulaştı!`);
-    }
+    const stg = activeMission.stages[stgIdx];
+    const cur = stg.progress || 0;
+    const totalPct = Math.min(100, Math.round(((stgIdx + (cur / stg.target)) / 3) * 100));
+
+    if (titleEl) titleEl.innerText = `🎯 ${activeMission.title} [${stgIdx + 1}/3]`;
+    if (descEl) descEl.innerHTML = `<b>${stg.title}:</b> ${stg.desc}`;
+    if (barEl) barEl.style.width = `${totalPct}%`;
+    if (pctEl) pctEl.innerText = `Aşama ${stgIdx + 1}/3 — İlerleme: ${cur} / ${stg.target} (%${totalPct})`;
 }
 
-// 3D Fiziksel Sabotaj Yapma & Masumların Tamir Etmesi
-function triggerSabotage() {
-    if (gameState !== 'PLAYING') return;
-    const mePos = myActor.rootGroup.position;
+// 3 SANİYELİK KURCALAMA BARI BİTİNCE ÇAĞRILAN TEK SABOTAJ/TAMİR MOTORU
+window.executeSabotageNode = function(targetNode) {
+    if (!targetNode) return;
+    targetNode.isBroken = !targetNode.isBroken;
+    const heldEl = document.getElementById('heldItemText');
 
-    let nearestNode = null, minDist = 2.8;
-    sabotageNodes.forEach(node => {
-        const d = Math.hypot(mePos.x - node.x, mePos.z - node.z);
-        if (d < minDist) { minDist = d; nearestNode = node; }
-    });
-
-    if (!nearestNode) {
-        document.getElementById('heldItemText').innerText = `🧭 Uzaktan işlem yapılamaz! Ayağındaki renkli okları takip edip Şalter, Vana veya Priz'in yanına git!`;
-        return;
-    }
-
-    // 1. Eğer nokta bozuksa -> TAMİR ET!
-    if (nearestNode.isBroken) {
-        nearestNode.isBroken = false;
-        nearestNode.banner.updateBanner(true, 0, false, "Tamir Edildi! ✅");
-        playSoundEffect('go');
-        if (nearestNode.id === 'breaker') {
-            blackoutTimer = 0;
-            hemiLight.intensity = 0.45; dirLight.intensity = 0.58;
-            mySpotLight.intensity = 0.55; flashlight.intensity = 0.0;
-        } else if (nearestNode.id === 'valve') {
+    if (targetNode.id === 'valve') {
+        if (targetNode.isBroken) {
+            floodTimer = 25 * 60;
+            if (typeof addWaterPuddle === 'function') {
+                addWaterPuddle(0.0,   3.0,  2.3, "Salon Su Baskını",       false, 'water');
+                addWaterPuddle(-2.0, -4.0,  1.9, "Koridor Su Baskını",     false, 'water');
+                addWaterPuddle(-14.0,-11.0, 2.0, "Yatak Odası Su Baskını", false, 'water');
+                addWaterPuddle(-14.5, 5.0,  1.9, "Oyun Odası Su Baskını",  false, 'water');
+                addWaterPuddle(8.0,  -11.5, 1.6, "Çamaşır Odası Su Baskını", false, 'water');
+            }
+            if (typeof playSoundEffect === 'function') playSoundEffect('alarm');
+            if (heldEl) heldEl.innerText = `🌊 BANYO VANASI PATLATILDI! Evin her yerini su bastı (25 sn)!`;
+        } else {
             floodTimer = 0;
-        } else if (nearestNode.id === 'socket') {
-            reverseCtrlTimer = 0;
+            if (typeof clearAllWaterPuddles === 'function') clearAllWaterPuddles();
+            if (typeof slipperyPuddles !== 'undefined') {
+                for (let i = slipperyPuddles.length - 1; i >= 0; i--) {
+                    const p = slipperyPuddles[i];
+                    if (p.style === 'water' || p.isFlood) {
+                        if (p.mesh && typeof scene !== 'undefined') scene.remove(p.mesh);
+                        slipperyPuddles.splice(i, 1);
+                    }
+                }
+            }
+            if (typeof playSoundEffect === 'function') playSoundEffect('go');
+            if (heldEl) heldEl.innerText = `🚰 Vana tamir edildi, evdeki tüm sular çekildi!`;
         }
-        document.getElementById('heldItemText').innerText = `🔧 TAMİR EDİLDİ: ${nearestNode.name} normale döndü!`;
-        return;
+    } else if (targetNode.id === 'breaker') {
+        if (targetNode.isBroken) {
+            blackoutTimer = 25 * 60;
+            if (typeof hemiLight !== 'undefined') hemiLight.intensity = 0.04;
+            if (typeof dirLight !== 'undefined') dirLight.intensity = 0.04;
+            if (typeof mySpotLight !== 'undefined') mySpotLight.intensity = 0.05;
+            if (typeof flashlight !== 'undefined') flashlight.intensity = 2.8;
+            if (typeof playSoundEffect === 'function') playSoundEffect('alarm');
+            if (heldEl) heldEl.innerText = `⚡ ŞALTER İNDİRİLDİ! Ev karanlığa gömüldü (25 sn)!`;
+        } else {
+            blackoutTimer = 0;
+            if (typeof hemiLight !== 'undefined') hemiLight.intensity = 0.45;
+            if (typeof dirLight !== 'undefined') dirLight.intensity = 0.58;
+            if (typeof mySpotLight !== 'undefined') mySpotLight.intensity = 0.55;
+            if (typeof flashlight !== 'undefined') flashlight.intensity = 0.0;
+            if (typeof playSoundEffect === 'function') playSoundEffect('go');
+            if (heldEl) heldEl.innerText = `💡 Şalter kaldırıldı, elektrikler geldi!`;
+        }
+    } else if (targetNode.id === 'socket') {
+        if (targetNode.isBroken) {
+            reverseCtrlTimer = 20 * 60;
+            if (typeof healStations !== 'undefined') {
+                healStations.forEach(st => { st.isSabotaged = true; if (st.banner) st.banner.updateBanner(true, 0, true); });
+            }
+            if (typeof playSoundEffect === 'function') playSoundEffect('alarm');
+            if (heldEl) heldEl.innerText = `🔌 KOMBİ/PRİZ SABOTE EDİLDİ! Kontroller ters döndü & çaylar tuzaklandı (20 sn)!`;
+        } else {
+            reverseCtrlTimer = 0;
+            if (typeof healStations !== 'undefined') {
+                healStations.forEach(st => { st.isSabotaged = false; if (st.banner) st.banner.updateBanner(true, 0, false); });
+            }
+            if (typeof playSoundEffect === 'function') playSoundEffect('go');
+            if (heldEl) heldEl.innerText = `🔧 Kombi/Priz tamir edildi, kontroller normale döndü!`;
+        }
     }
 
-    // 2. Eğer Sabotajcıysan -> SABOTE ET!
-    if (!activeMission.isSaboteur) {
-        document.getElementById('heldItemText').innerText = `✅ ${nearestNode.name} şu an sağlam. Bozulursa buraya gelip [Q] ile tamir edebilirsin!`;
-        return;
-    }
-    if (sabotageCooldown > 0) {
-        document.getElementById('heldItemText').innerText = `⏳ Sabotaj bekleme süresi: ${Math.ceil(sabotageCooldown / 60)} sn!`;
-        return;
-    }
-
-    sabotageCooldown = 14 * 60;
-    nearestNode.isBroken = true;
-    nearestNode.banner.updateBanner(false, 15, true, "🚨 ARIZALI! Tamir Et [Q]");
     mySabotageCount++;
-    playSoundEffect('alarm');
-
-    if (nearestNode.id === 'breaker') {
-        blackoutTimer = 15 * 60;
-        // Masumlar zifiri karanlıkta sadece El Feneri ile görür; Sabotajcı gece görüşüne sahiptir!
-        hemiLight.intensity = activeMission.isSaboteur ? 0.25 : 0.02;
-        dirLight.intensity = activeMission.isSaboteur ? 0.30 : 0.02;
-        mySpotLight.intensity = 0.0;
-        flashlight.intensity = 2.6;
-        document.getElementById('heldItemText').innerText = `⚡ ŞALTER İNDİRİLDİ! Ev karanlığa gömüldü, el fenerleri açıldı!`;
-    } else if (nearestNode.id === 'valve') {
-        floodTimer = 15 * 60;
-        // Normalde kuru olan odaları sabotaj sonrası su basar!
-        addWaterPuddle(0.0,   3.0,  2.3, "Salon Su Baskını",       false, 'water');
-        addWaterPuddle(-2.0, -4.0,  1.9, "Koridor Su Baskını",     false, 'water');
-        addWaterPuddle(-14.0,-11.0, 2.0, "Yatak Odası Su Baskını", false, 'water');
-        addWaterPuddle(-14.5, 5.0,  1.9, "Oyun Odası Su Baskını",  false, 'water');
-        addWaterPuddle(8.0,  -11.5, 1.6, "Çamaşır Odası Su Baskını", false, 'water');
-        document.getElementById('heldItemText').innerText = `🚰 SU VANASI PATLATILDI! 15 sn boyunca kuru odaları da su bastı, bütün ev kayıyor!`;
-    } else if (nearestNode.id === 'socket') {
-        reverseCtrlTimer = 12 * 60;
-        healStations.forEach(st => { st.isSabotaged = true; st.banner.updateBanner(true, 0, true); });
-        document.getElementById('heldItemText').innerText = `🔌 PRİZ KISA DEVRE OLDU! Kaçak Çay ocağı tuzaklandı!`;
-    }
-    updateMissionUI();
-}
+    window.recordPlayerStat('sabotages', 1, `${targetNode.name} Kurcalandı!`);
+    window.registerComboAction('SABOTAGE', 1);
+};
 
 function formatMMSS(sec) {
     const m = Math.floor(sec / 60).toString().padStart(2, '0');
@@ -245,18 +454,22 @@ function startNewRoundFlow() {
     myUltCooldown = 0; myShieldTimer = 0; myDashTimer = 0;
     myThrowOutCount = 0; myHealsUsedCount = 0; mySabotageCount = 0; myKitchenAloneSeconds = 0;
     myAlerted80 = false; blackoutTimer = 0; floodTimer = 0; reverseCtrlTimer = 0;
-    blueTeamScore = 0; redTeamScore = 0;
+    blueTeamScore = 0; redTeamScore = 0; myChaosScore = 0; window.myChaosScore = 0;
     alarmTargetType = null; alarmTargetBot = null;
+    window.myStats = createEmptyStats();
 
     hemiLight.intensity = 0.45; dirLight.intensity = 0.58;
     mySpotLight.intensity = 0.55; flashlight.intensity = 0.0;
-    document.getElementById('alarm-banner').style.display = 'none';
+    const alarmEl = document.getElementById('alarm-banner');
+    if (alarmEl) alarmEl.style.display = 'none';
+    const respOverlay = document.getElementById('player-respawn-overlay');
+    if (respOverlay) respOverlay.style.display = 'none';
 
     worldItems.forEach(it => {
         it.group.position.set(it.origX, 0, it.origZ);
         it.group.rotation.set(0, 0, 0);
         it.vx = 0; it.vy = 0; it.vz = 0;
-        it.isThrown = false; it.thrownBy = null; it.isBarricade = false;
+        it.isThrown = false; it.thrownBy = null; it.isBarricade = false; it._throwCounted = false;
     });
 
     healStations.forEach(st => {
@@ -267,16 +480,18 @@ function startNewRoundFlow() {
 
     sabotageNodes.forEach(node => {
         node.isBroken = false;
+        node.nodeCooldown = 0;
         node.arrow.visible = false;
-        node.banner.updateBanner(true, 0, false);
+        node.banner.updateBanner(true, 0, false, "Yaklaş & Kurcala [Q] (3 sn)");
     });
 
     rebuildActorsForSelectedCharacter();
+    if (myActor?.rootGroup) myActor.rootGroup.visible = true;
     syncActionButtonsUI();
     updateSuperButtonUI();
 
-    currentMode = document.getElementById('lobbyModeSelect').value;
-    roundRemainingSeconds = parseInt(document.getElementById('lobbyTimeSelect').value, 10) || 120;
+    currentMode = document.getElementById('lobbyModeSelect')?.value || 'hybrid';
+    roundRemainingSeconds = parseInt(document.getElementById('lobbyTimeSelect')?.value, 10) || 120;
     document.getElementById('timeDisplay').innerText = formatMMSS(roundRemainingSeconds);
 
     const cdOverlay = document.getElementById('countdown-overlay');
@@ -300,7 +515,11 @@ function startNewRoundFlow() {
                 else redNames.push(`${myActor.displayName} (Sen)`);
             } else {
                 p.team = t;
-                p.missionTitle = t === 'BLUE' ? '🔵 Mavi Takım Neferi' : '🔴 Kırmızı Takım Neferi';
+                p.stats = createEmptyStats();
+                p.chaosScore = 0;
+                p.respawnTimer = 0;
+                if (p.actor?.rootGroup) p.actor.rootGroup.visible = true;
+                p.missionTitle = t === 'BLUE' ? '🔵 Mavi Takım' : '🔴 Kırmızı Takım';
                 p.actor.ringMesh.material.color.setHex(t === 'BLUE' ? 0x00d2ff : 0xff2a36);
                 p.actor.hud.redraw(100, "", t);
                 if (t === 'BLUE') blueNames.push(p.name);
@@ -313,11 +532,11 @@ function startNewRoundFlow() {
 
         document.getElementById('mission-header-label').innerText = "⚔️ TAKIM SAVAŞI HEDEFİN";
         document.getElementById('mission-title').innerText = myTeam === 'BLUE' ? "🔵 MAVİ TAKIMDASIN!" : "🔴 KIRMIZI TAKIMDASIN!";
-        document.getElementById('mission-desc').innerText = `Karşı takımdaki rakipleri bayıltıp Dar Teras'tan aşağı at! İlk 5 eleme yapan takım kazanır.`;
-        document.getElementById('sabotage-btn').style.display = 'none';
+        document.getElementById('mission-desc').innerText = `Dost ateşi kapalı! Rakipleri bayılt, sabotaj yap, terastan at ve en yüksek Kaos Puanını topla!`;
+        document.getElementById('sabotage-btn').style.display = 'block';
         document.getElementById('mission-card').style.borderColor = myTeam === 'BLUE' ? '#00d2ff' : '#ff5a5f';
 
-        document.getElementById('brief-role-tag').innerText = "⚔️ RASTGELE TAKIMLAR KURULDU!";
+        document.getElementById('brief-role-tag').innerText = "⚔️ TAKIM SAVAŞI BAŞLIYOR!";
         document.getElementById('brief-role-tag').style.background = myTeam === 'BLUE' ? '#00d2ff' : '#ff5a5f';
         document.getElementById('brief-role-tag').style.color = '#fff';
         document.getElementById('brief-title').innerText = myTeam === 'BLUE' ? "🔵 SEN MAVİ TAKIMSIN!" : "🔴 SEN KIRMIZI TAKIMSIN!";
@@ -328,36 +547,38 @@ function startNewRoundFlow() {
         myActor.hud.redraw(100);
         document.getElementById('team-score-box').style.display = 'none';
 
-        if (currentMode === 'sabotage') {
-            activeMission = MISSIONS.find(m => m.id === 'saboteur');
-        } else if (currentMode === 'risk') {
-            const normalMissions = MISSIONS.filter(m => !m.isSaboteur);
-            activeMission = normalMissions[Math.floor(Math.random() * normalMissions.length)];
-        } else {
-            activeMission = MISSIONS[Math.floor(Math.random() * MISSIONS.length)];
-        }
+        const picked = MISSIONS[Math.floor(Math.random() * MISSIONS.length)];
+        activeMission = JSON.parse(JSON.stringify(picked));
+        activeMission.currentStage = 0;
+        window.activeMission = activeMission;
 
         npcBots.forEach((b, i) => {
             b.team = null;
+            b.stats = createEmptyStats();
+            b.chaosScore = 0;
+            b.respawnTimer = 0;
+            if (b.actor?.rootGroup) b.actor.rootGroup.visible = true;
             b.missionTitle = BOT_MISSION_NAMES[i % BOT_MISSION_NAMES.length];
             b.missionProgress = 0;
-            b.alerted80 = false;
+            b.alerted80 = true;
         });
 
-        document.getElementById('mission-header-label').innerText = "🃏 GİZLİ GÖREVİN";
-        document.getElementById('mission-title').innerText = activeMission.title;
-        document.getElementById('mission-desc').innerText = activeMission.desc;
+        document.getElementById('mission-header-label').innerText = "🎯 3 AŞAMALI KOMBO GÖREVİN";
+        document.getElementById('mission-title').innerText = `${activeMission.title} [1/3]`;
+        document.getElementById('mission-desc').innerHTML = `<b>${activeMission.stages[0].title}:</b> ${activeMission.stages[0].desc}`;
         document.getElementById('sabotage-btn').style.display = 'block';
-        document.getElementById('sabotage-btn').innerText = activeMission.isSaboteur ? '⚡ YAKLAŞ & SABOTE ET [Q]' : '🔧 ARIZA OLURSA TAMİR ET [Q]';
-        document.getElementById('mission-card').style.borderColor = activeMission.isSaboteur ? '#ff006e' : '#ffb800';
+        document.getElementById('sabotage-btn').innerText = '⚡ PANO KURCALA / TAMİR ET [Q]';
+        document.getElementById('mission-card').style.borderColor = '#ffb800';
 
-        document.getElementById('brief-role-tag').innerText = activeMission.isSaboteur
-            ? "🕵️‍♂️ GİZLİ ROLÜN: İÇERİDEKİ HAİN (SABOTAJCI)"
-            : "🃏 GİZLİ ZAFER KARTIN (SADECE SEN BİLİYORSUN)";
-        document.getElementById('brief-role-tag').style.background = activeMission.isSaboteur ? '#ff006e' : '#ffb703';
-        document.getElementById('brief-role-tag').style.color = activeMission.isSaboteur ? '#fff' : '#111';
+        document.getElementById('brief-role-tag').innerText = "🎯 3 AŞAMALI ZİNCİRLEME KOMBO GÖREV";
+        document.getElementById('brief-role-tag').style.background = '#ffb703';
+        document.getElementById('brief-role-tag').style.color = '#111';
         document.getElementById('brief-title').innerText = activeMission.title;
-        document.getElementById('brief-desc').innerText = activeMission.desc;
+        document.getElementById('brief-desc').innerHTML =
+            `Sırasıyla 3 aşamayı tamamla (Terastan düşersen 10 sn ceza & 0/3 sıfırlama!):<br>` +
+            `<b>1)</b> ${activeMission.stages[0].desc}<br>` +
+            `<b>2)</b> ${activeMission.stages[1].desc}<br>` +
+            `<b>3)</b> ${activeMission.stages[2].desc}`;
     }
 
     document.getElementById('lobby-overlay').style.display = 'none';
@@ -366,6 +587,7 @@ function startNewRoundFlow() {
     document.getElementById('mission-card').style.display = 'none';
     document.getElementById('joystick-zone').style.display = 'none';
     document.getElementById('action-buttons').style.display = 'none';
+    updateLiveChaosBadge();
 
     let count = 10;
     const cdNumEl = document.getElementById('countdown-number');
@@ -402,39 +624,20 @@ function beginActiveGameplay() {
         roundRemainingSeconds--;
         document.getElementById('timeDisplay').innerText = formatMMSS(Math.max(0, roundRemainingSeconds));
 
-        if (currentMode !== 'team') {
-            npcBots.forEach(bot => {
-                if (bot.knockedTimer <= 0 && bot.hp > 50) {
-                    bot.missionProgress = Math.min(99, bot.missionProgress + Math.floor(Math.random() * 4));
-                    if (bot.missionProgress >= 80 && !bot.alerted80) {
-                        bot.alerted80 = true;
-                        const bRoom = getRoomInfoAt(bot.actor.rootGroup.position.x, bot.actor.rootGroup.position.z).name;
-                        trigger80PercentAlarm(bot.name, bRoom, 'BOT', bot);
-                    }
-                } else if (bot.knockedTimer > 0 && alarmTargetBot === bot) {
-                    bot.missionProgress = Math.max(40, bot.missionProgress - 25);
-                    bot.alerted80 = false;
-                    alarmTargetType = null; alarmTargetBot = null;
-                    document.getElementById('heldItemText').innerText = `💥 ${bot.name} durduruldu ve görev ilerlemesi geriledi!`;
-                }
-            });
-        }
-
         if (roundRemainingSeconds <= 0) {
+            window.recalculateTeamScores();
             if (currentMode === 'team') {
                 const winTeam = blueTeamScore > redTeamScore ? '🔵 MAVİ TAKIM' : (redTeamScore > blueTeamScore ? '🔴 KIRMIZI TAKIM' : '🤝 BERABERE');
-                endRound(winTeam, `Süre doldu! Maç Skoru -> Mavi: ${blueTeamScore} - Kırmızı: ${redTeamScore}`);
+                endRound(winTeam, `Süre doldu! Kaos Puanı -> 🔵 Mavi: ${blueTeamScore} | 🔴 Kırmızı: ${redTeamScore}`);
             } else {
-                const myRes = activeMission.evaluate();
-                const myPct = Math.min(100, Math.round((myRes.current / myRes.target) * 100));
-                let bestName = myActor.displayName, bestPct = myPct, bestTitle = activeMission.title;
-
+                let bestName = myActor.displayName, bestScore = myChaosScore;
                 npcBots.forEach(b => {
-                    if (b.missionProgress > bestPct) {
-                        bestPct = b.missionProgress; bestName = b.name; bestTitle = b.missionTitle;
+                    if ((b.chaosScore || 0) > bestScore) {
+                        bestScore = b.chaosScore || 0;
+                        bestName = b.name;
                     }
                 });
-                endRound(bestName, `Süre doldu! "${bestTitle}" görevinde %${bestPct} ilerleme sağlayarak rauntu önde tamamladı!`);
+                endRound(bestName, `Süre doldu! ${bestScore} Kaos Puanı ile rauntu zirvede tamamladı!`);
             }
         }
     }, 1000);
@@ -444,47 +647,64 @@ function endRound(winnerName, reasonText) {
     if (gameState === 'GAMEOVER') return;
     gameState = 'GAMEOVER';
     if (roundInterval) clearInterval(roundInterval);
+    updateLiveChaosBadge();
 
-    document.getElementById('alarm-banner').style.display = 'none';
+    const alarmEl = document.getElementById('alarm-banner');
+    if (alarmEl) alarmEl.style.display = 'none';
+    const respOverlay = document.getElementById('player-respawn-overlay');
+    if (respOverlay) respOverlay.style.display = 'none';
+
     document.getElementById('winner-title').innerText = `🏆 KAZANAN: ${winnerName.toUpperCase()}!`;
-    document.getElementById('winner-reason').innerText = reasonText;
+    document.getElementById('winner-reason').innerHTML =
+        `${reasonText}<br><br>` +
+        `<span style="font-size:13px; color:#ffb703;">🥊 Bayıltma: <b>${window.myStats.knockouts}</b> | 🚀 Teras: <b>${window.myStats.terraceThrows}</b> | ⚡ Sabotaj: <b>${window.myStats.sabotages}</b> | 🍵 Çay: <b>${window.myStats.drinks}</b> | 💀 Düşme: <b>${window.myStats.terraceDeaths}</b></span>`;
 
     const tbody = document.getElementById('mvp-tbody');
-    tbody.innerHTML = '';
+    if (tbody) {
+        tbody.innerHTML = '';
+        const myStageText = currentMode === 'team'
+            ? (myTeam === 'BLUE' ? '🔵 Mavi Takım' : '🔴 Kırmızı Takım')
+            : `${activeMission.title} (${Math.min(3, activeMission.currentStage || 0)}/3)`;
 
-    const myRes = activeMission.evaluate();
-    const myPct = currentMode === 'team' ? (myThrowOutCount * 20) : Math.min(100, Math.round((myRes.current / myRes.target) * 100));
+        const rows = [
+            {
+                name: `⭐ ${myActor.displayName} (Sen)`,
+                mission: myStageText,
+                pct: `🔥 ${myChaosScore} Puan`,
+                sortVal: myChaosScore + (activeMission?.currentStage >= 3 ? 10000 : 0),
+                status: `🚀 ${window.myStats.terraceThrows} / 💀 ${window.myStats.terraceDeaths}`
+            }
+        ];
 
-    const rows = [
-        {
-            name: `⭐ ${myActor.displayName} (Sen)`,
-            mission: currentMode === 'team' ? (myTeam === 'BLUE' ? '🔵 Mavi Takım' : '🔴 Kırmızı Takım') : activeMission.title,
-            pct: currentMode === 'team' ? `${myThrowOutCount} Eleme` : `%${myPct}`,
-            sortVal: myPct,
-            status: `${myHp} HP`
-        }
-    ];
-    npcBots.forEach(b => {
-        rows.push({
-            name: b.name,
-            mission: currentMode === 'team' ? (b.team === 'BLUE' ? '🔵 Mavi Takım' : '🔴 Kırmızı Takım') : b.missionTitle,
-            pct: currentMode === 'team' ? `${b.eliminations} Eleme` : `%${b.missionProgress}`,
-            sortVal: currentMode === 'team' ? (b.eliminations * 20) : b.missionProgress,
-            status: b.knockedTimer > 0 ? 'Baygın 💫' : `${b.hp} HP`
+        npcBots.forEach(b => {
+            const bStats = b.stats || createEmptyStats();
+            const bWinBonus = (b.p5Mission?.currentStage >= 3) ? 10000 : 0;
+            rows.push({
+                name: b.name,
+                mission: currentMode === 'team' ? (b.team === 'BLUE' ? '🔵 Mavi Takım' : '🔴 Kırmızı Takım') : b.missionTitle,
+                pct: `🔥 ${b.chaosScore || 0} Puan`,
+                sortVal: (b.chaosScore || 0) + bWinBonus,
+                status: `🚀 ${bStats.terraceThrows} / 💀 ${bStats.terraceDeaths}`
+            });
         });
-    });
 
-    rows.sort((a, b) => b.sortVal - a.sortVal);
-    rows.forEach(r => {
-        const tr = document.createElement('tr');
-        tr.innerHTML = `
-            <td style="font-weight:bold; color:#fff;">${r.name}</td>
-            <td style="color:#cbd5e0;">${r.mission}</td>
-            <td style="color:#80ed99; font-weight:bold;">${r.pct}</td>
-            <td style="color:#ffb703;">${r.status}</td>
-        `;
-        tbody.appendChild(tr);
-    });
+        rows.sort((a, b) => b.sortVal - a.sortVal);
+        rows.forEach((r, idx) => {
+            const medal = idx === 0 ? '🥇 ' : (idx === 1 ? '🥈 ' : (idx === 2 ? '🥉 ' : ''));
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td style="font-weight:bold; color:#fff;">${medal}${r.name}</td>
+                <td style="color:#cbd5e0;">${r.mission}</td>
+                <td style="color:#80ed99; font-weight:bold;">${r.pct}</td>
+                <td style="color:#ffb703;">${r.status}</td>
+            `;
+            tbody.appendChild(tr);
+        });
+    }
 
-    document.getElementById('gameover-overlay').style.display = 'flex';
+    const goOverlay = document.getElementById('gameover-overlay');
+    if (goOverlay) {
+        goOverlay.style.setProperty('display', 'flex', 'important');
+        goOverlay.style.zIndex = '9999';
+    }
 }
