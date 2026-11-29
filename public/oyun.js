@@ -2067,20 +2067,46 @@ window.addEventListener('resize', () => {
 })();
 
 // ============================================================================
-// MOBİL YATAY EKRAN KİLİDİ VE PERFORMANS OPTİMİZASYONU
+// MOBİL (iOS SAFARI + ANDROID) EKRAN UYUMU VE PERFORMANS OPTİMİZASYONU
 // ============================================================================
 (function initMobileLandscapeAndPerformance() {
-    const isMobile = /Android|iPhone|iPad|iPod|Mobi/i.test(navigator.userAgent) ||
+    const ua = navigator.userAgent || '';
+    const isIOS = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isMobile = isIOS || /Android|Mobi/i.test(ua) ||
         (navigator.maxTouchPoints > 1 && Math.min(window.screen.width, window.screen.height) < 900);
 
     if (!isMobile) return;
 
+    // 1. iOS SAFARI VIEWPORT VE TAM EKRAN WEB UYGULAMASI META ETİKETLERİ
+    function upsertMeta(name, content) {
+        let meta = document.querySelector(`meta[name="${name}"]`);
+        if (!meta) {
+            meta = document.createElement('meta');
+            meta.name = name;
+            document.head.appendChild(meta);
+        }
+        meta.content = content;
+    }
+    upsertMeta('viewport', 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover');
+    upsertMeta('apple-mobile-web-app-capable', 'yes');
+    upsertMeta('apple-mobile-web-app-status-bar-style', 'black-translucent');
+
+    // 2. GERÇEK GÖRÜNÜR EKRAN BOYUTU (iPhone Safari visualViewport düzeltmesi)
+    function getRealViewport() {
+        const vv = window.visualViewport;
+        const w = Math.round(vv ? vv.width : window.innerWidth);
+        const h = Math.round(vv ? vv.height : window.innerHeight);
+        return { w: Math.max(1, w), h: Math.max(1, h) };
+    }
+
+    // 3. MOBİL PERFORMANS OPTİMİZASYONU
     try {
+        const { w, h } = getRealViewport();
         if (typeof renderer !== 'undefined' && renderer) {
             renderer.setPixelRatio(1);
             renderer.shadowMap.enabled = false;
             renderer.shadowMap.autoUpdate = false;
-            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setSize(w, h, false);
         }
         if (typeof dirLight !== 'undefined' && dirLight) {
             dirLight.castShadow = false;
@@ -2106,66 +2132,100 @@ window.addEventListener('resize', () => {
         }
     } catch (e) { }
 
+    // 4. iOS & ANDROID TAM EKRAN CANVAS VE GÜVENLİ ALAN (ÇENTİK) CSS'İ
     if (!document.getElementById('mobile-landscape-css')) {
         const style = document.createElement('style');
         style.id = 'mobile-landscape-css';
         style.textContent = `
             html, body {
+                position: fixed;
+                inset: 0;
+                width: 100%;
+                height: 100%;
+                height: 100dvh;
+                margin: 0;
+                padding: 0;
+                overflow: hidden;
                 touch-action: none;
                 overscroll-behavior: none;
                 -webkit-user-select: none;
                 user-select: none;
-                overflow: hidden;
+                -webkit-touch-callout: none;
+            }
+            canvas {
+                position: fixed !important;
+                top: 0 !important;
+                left: 0 !important;
+                width: 100% !important;
+                height: 100% !important;
+                display: block !important;
             }
             @media (max-height: 520px) {
                 #lobby-overlay {
                     overflow-y: auto !important;
+                    -webkit-overflow-scrolling: touch;
                     align-items: flex-start !important;
-                    padding: 10px 14px !important;
+                    padding: 10px max(14px, env(safe-area-inset-right)) 16px max(14px, env(safe-area-inset-left)) !important;
                 }
                 #joystick-zone {
-                    transform: scale(0.82);
+                    transform: scale(0.80);
                     transform-origin: bottom left;
+                    left: max(12px, env(safe-area-inset-left)) !important;
                 }
                 #action-buttons {
-                    transform: scale(0.82);
+                    transform: scale(0.80);
                     transform-origin: bottom right;
+                    right: max(12px, env(safe-area-inset-right)) !important;
                 }
                 #mission-card {
-                    transform: scale(0.82);
+                    transform: scale(0.78);
                     transform-origin: top left;
+                    left: max(10px, env(safe-area-inset-left)) !important;
                 }
             }
         `;
         document.head.appendChild(style);
     }
 
-    async function enterLandscapeFullscreen() {
-        try {
-            const el = document.documentElement;
-            if (!document.fullscreenElement) {
-                if (el.requestFullscreen) await el.requestFullscreen();
-                else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
-            }
-        } catch (e) { }
-        try {
-            if (screen.orientation && screen.orientation.lock) {
-                await screen.orientation.lock('landscape');
-            }
-        } catch (e) { }
-        setTimeout(syncViewportSize, 250);
-    }
-
+    // 5. EKRAN BOYUTUNU ZORLA EŞİTLE (iPhone döndürme gecikmesini giderir)
     function syncViewportSize() {
+        window.scrollTo(0, 0);
+        const { w, h } = getRealViewport();
         if (typeof camera !== 'undefined' && typeof renderer !== 'undefined') {
-            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.aspect = w / h;
             camera.updateProjectionMatrix();
             renderer.setPixelRatio(1);
-            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setSize(w, h, false);
         }
         checkOrientationOverlay();
     }
 
+    function scheduleViewportSync() {
+        syncViewportSize();
+        setTimeout(syncViewportSize, 120);
+        setTimeout(syncViewportSize, 380);
+        setTimeout(syncViewportSize, 750);
+    }
+
+    async function enterLandscapeFullscreen() {
+        if (!isIOS) {
+            try {
+                const el = document.documentElement;
+                if (!document.fullscreenElement) {
+                    if (el.requestFullscreen) await el.requestFullscreen();
+                    else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
+                }
+            } catch (e) { }
+            try {
+                if (screen.orientation && screen.orientation.lock) {
+                    await screen.orientation.lock('landscape');
+                }
+            } catch (e) { }
+        }
+        scheduleViewportSync();
+    }
+
+    // 6. DİKEY EKRAN UYARISI (iPhone ve Android'e Özel Yönlendirme)
     let userDismissedPortrait = false;
     const rotateOv = document.createElement('div');
     rotateOv.id = 'rotate-landscape-overlay';
@@ -2178,14 +2238,16 @@ window.addEventListener('resize', () => {
     rotateOv.innerHTML = `
         <div style="font-size: 54px; margin-bottom: 10px;">📱🔄</div>
         <h2 style="margin: 0 0 8px; font-size: 22px; color: #ffb703;">YATAY EKRAN GEREKLİ</h2>
-        <p style="margin: 0 0 18px; font-size: 14px; color: #cbd5e1; max-width: 300px; line-height: 1.4;">
-            Ev Kaosu yatay ekranda çok daha rahat oynanır. Aşağıdaki butona dokun veya telefonunu yan çevir.
+        <p style="margin: 0 0 18px; font-size: 14px; color: #cbd5e1; max-width: 320px; line-height: 1.45;">
+            ${isIOS
+            ? 'iPhone\'unu yan çevir. Ekran dönmüyorsa sağ üstten Denetim Merkezi\'ni indirip <b>Dikey Yön Kilidi</b> simgesini kapat.'
+            : 'Ev Kaosu yatay ekranda çok daha rahat oynanır. Aşağıdaki butona dokun veya telefonunu yan çevir.'}
         </p>
         <button id="btn-force-landscape" style="
             padding: 14px 24px; font-size: 15px; font-weight: 900; border: none;
             border-radius: 14px; background: linear-gradient(90deg, #52b788, #80ed99);
             color: #0b1320; cursor: pointer; box-shadow: 0 6px 22px rgba(128,237,153,0.35);
-        ">🔄 TAM EKRAN & YATAY OYNA</button>
+        ">${isIOS ? '🔄 EKRANI HİZALA' : '🔄 TAM EKRAN & YATAY OYNA'}</button>
         <button id="btn-dismiss-portrait" style="
             margin-top: 14px; background: transparent; border: none;
             color: #94a3b8; font-size: 12px; text-decoration: underline; cursor: pointer;
@@ -2195,10 +2257,10 @@ window.addEventListener('resize', () => {
 
     const fsBtn = document.createElement('button');
     fsBtn.id = 'btn-mobile-fs';
-    fsBtn.innerText = '⛶';
-    fsBtn.title = 'Tam Ekran / Yatay';
+    fsBtn.innerText = isIOS ? '🔄' : '⛶';
+    fsBtn.title = isIOS ? 'Ekranı Yeniden Hizala' : 'Tam Ekran / Yatay';
     fsBtn.style.cssText = `
-        position: fixed; top: 10px; right: 10px; z-index: 95;
+        position: fixed; top: 10px; right: max(10px, env(safe-area-inset-right)); z-index: 95;
         width: 38px; height: 38px; border-radius: 10px;
         border: 1.5px solid #475569; background: rgba(15, 23, 42, 0.8);
         color: #fff; font-size: 18px; font-weight: bold; cursor: pointer;
@@ -2206,7 +2268,8 @@ window.addEventListener('resize', () => {
     document.body.appendChild(fsBtn);
 
     function checkOrientationOverlay() {
-        const isPortrait = window.innerHeight > window.innerWidth;
+        const { w, h } = getRealViewport();
+        const isPortrait = h > w;
         rotateOv.style.display = (isPortrait && !userDismissedPortrait) ? 'flex' : 'none';
     }
 
@@ -2214,11 +2277,16 @@ window.addEventListener('resize', () => {
     document.getElementById('btn-dismiss-portrait').addEventListener('click', () => {
         userDismissedPortrait = true;
         rotateOv.style.display = 'none';
+        scheduleViewportSync();
     });
     fsBtn.addEventListener('click', () => enterLandscapeFullscreen());
     document.getElementById('btn-launch-game')?.addEventListener('click', () => enterLandscapeFullscreen());
 
-    window.addEventListener('orientationchange', () => setTimeout(syncViewportSize, 250));
-    window.addEventListener('resize', checkOrientationOverlay);
-    checkOrientationOverlay();
+    if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', scheduleViewportSync);
+        window.visualViewport.addEventListener('scroll', () => window.scrollTo(0, 0));
+    }
+    window.addEventListener('orientationchange', scheduleViewportSync);
+    window.addEventListener('resize', scheduleViewportSync);
+    scheduleViewportSync();
 })();
