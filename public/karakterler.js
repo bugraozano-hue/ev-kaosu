@@ -1,5 +1,5 @@
 // ============================================================================
-// MODÜL 2: KARAKTERLER, 3D MODEL ANİMASYONU, 8 SÜPER GÜÇ (ULTİ) VE DÖVÜŞ
+// MODÜL 2: KARAKTERLER, ÇOK OYUNCULU SENKRONİZASYON, 8 SÜPER GÜÇ VE DÖVÜŞ
 // ============================================================================
 
 const CHARACTER_ROSTER = [
@@ -59,7 +59,28 @@ const FALLBACK_FILENAMES = {
     'zabitator_ugur': 'ugur'
 };
 
-let selectedCharKey = 'zabitator_ugur';
+function netEmit(eventName, payload) {
+    if (window.socket && typeof window.socket.emit === 'function') {
+        window.socket.emit(eventName, payload);
+    }
+}
+
+function charKeyCozumle(rawStr) {
+    if (!rawStr) return 'mertoli';
+    const s = String(rawStr).toLowerCase().trim();
+    if (s.includes('sukru') || s.includes('şükrü') || s.includes('siber')) return 'siber_sukru';
+    if (s.includes('zaff') || s.includes('zafer')) return 'zaffline';
+    if (s.includes('ugur') || s.includes('uğur') || s.includes('zabit')) return 'zabitator_ugur';
+    if (s.includes('osman') || s.includes('madik')) return 'madik_osman';
+    if (s.includes('berlin') || s.includes('gorkem') || s.includes('görkem')) return 'berlinyo';
+    if (s.includes('svedo') || s.includes('oguz') || s.includes('oğuz')) return 'svedoguz';
+    if (s.includes('ozan') || s.includes('yaban')) return 'yaban_ozan';
+    if (s.includes('mert')) return 'mertoli';
+    return 'mertoli';
+}
+window.charKeyCozumle = charKeyCozumle;
+
+let selectedCharKey = 'mertoli';
 
 // Lobi Karakter Kartlarını Oluştur
 const charGridEl = document.getElementById('char-grid');
@@ -68,6 +89,8 @@ if (charGridEl) {
     CHARACTER_ROSTER.forEach(c => {
         const card = document.createElement('div');
         card.className = 'char-card' + (c.key === selectedCharKey ? ' selected' : '');
+        card.setAttribute('data-key', c.key);
+        card.setAttribute('data-char', c.name);
         card.innerHTML = `
             <div class="char-card-top">
                 <span class="char-name">${c.name}</span>
@@ -77,12 +100,8 @@ if (charGridEl) {
             <div class="char-item">🎒 ${c.item}</div>
             <div class="char-ult">🔥 <b>SÜPER [R]:</b> ${c.ultDesc}</div>
             <div class="char-perk">⚡ ${c.perk}</div>
+            <div class="char-status-label" style="margin-top:6px; font-size:11px; font-weight:900; color:#ffb703;">BOŞTA</div>
         `;
-        card.addEventListener('click', () => {
-            document.querySelectorAll('.char-card').forEach(el => el.classList.remove('selected'));
-            card.classList.add('selected');
-            selectedCharKey = c.key;
-        });
         charGridEl.appendChild(card);
     });
 }
@@ -135,7 +154,7 @@ function playSoundEffect(type) {
                 osc.start(startT); osc.stop(startT + 0.26);
             }
         }
-    } catch (e) {}
+    } catch (e) { }
 }
 
 // 3D Karakter Fabrikası
@@ -145,7 +164,7 @@ try {
     dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.4.3/');
     gltfLoader.setDRACOLoader(dracoLoader);
     if (typeof MeshoptDecoder !== 'undefined') gltfLoader.setMeshoptDecoder(MeshoptDecoder);
-} catch (err) {}
+} catch (err) { }
 
 function createDynamicHUD(displayName) {
     const canvas = document.createElement('canvas');
@@ -221,7 +240,7 @@ function createRiggedActor(fileKey, displayName, fallbackColor = 0x3a86ff) {
     fallbackGroup.add(body); fallbackGroup.add(head); modelHolder.add(fallbackGroup);
 
     const actor = {
-        fileKey, displayName, rootGroup, bodyPostureGroup, modelHolder, hud, dizzyStars, ringMesh, shieldMesh,
+        fileKey, charKey: fileKey, displayName, rootGroup, bodyPostureGroup, modelHolder, hud, dizzyStars, ringMesh, shieldMesh,
         deformables: [], baseHeight: FIXED_CHAR_HEIGHT, walkPhase: Math.random() * 10,
         walkIntensity: 0, armRaiseRatio: 0, pickupBendTimer: 0, punchTimer: 0, spinTimer: 0, isLimp: false
     };
@@ -260,7 +279,7 @@ function createRiggedActor(fileKey, displayName, fallbackColor = 0x3a86ff) {
                     if (!m) return;
                     if (m.metalness !== undefined) m.metalness = 0.0;
                     if (m.roughness !== undefined) m.roughness = 0.65;
-                    if (m.map) m.map.encoding = THREE.sRGBEncoding;
+                    if (m.map && typeof THREE.sRGBEncoding !== 'undefined') m.map.encoding = THREE.sRGBEncoding;
                     m.needsUpdate = true;
                 });
                 const posAttr = mesh.geometry.attributes.position;
@@ -276,19 +295,19 @@ function createRiggedActor(fileKey, displayName, fallbackColor = 0x3a86ff) {
 
             const s = FIXED_CHAR_HEIGHT / actor.baseHeight;
             modelHolder.scale.set(s, s, s);
-        } catch (err) {}
+        } catch (err) { }
     }
 
     gltfLoader.load(`/models/${fileKey}.glb`, processGLTF, undefined, () => {
         const altKey = FALLBACK_FILENAMES[fileKey];
-        if (altKey) gltfLoader.load(`/models/${altKey}.glb`, processGLTF, undefined, () => {});
+        if (altKey) gltfLoader.load(`/models/${altKey}.glb`, processGLTF, undefined, () => { });
     });
 
     return actor;
 }
 
 function animateActorVertices(actor, breathTime) {
-    if (actor.deformables.length === 0) return;
+    if (!actor || actor.deformables.length === 0) return;
     const sinW = Math.sin(actor.walkPhase), cosW = Math.cos(actor.walkPhase);
     const wInt = actor.walkIntensity, carryRaise = actor.armRaiseRatio;
     const punchAmt = actor.punchTimer > 0 ? Math.sin((actor.punchTimer / 14) * Math.PI) : 0;
@@ -340,8 +359,10 @@ function animateActorVertices(actor, breathTime) {
     });
 }
 
-// Oyuncu ve Botların Başlangıç Değişkenleri
-let myActor = createRiggedActor('zabitator_ugur', 'Zabıtator Uğur', 0x457b9d);
+// ============================================================================
+// OYUNCU, UZAK GERÇEK OYUNCULAR (REMOTE) VE BOT YÖNETİMİ
+// ============================================================================
+let myActor = createRiggedActor('mertoli', 'Mertoli', 0x1d3557);
 myActor.rootGroup.position.set(2, 0, 3);
 scene.add(myActor.rootGroup);
 
@@ -349,75 +370,250 @@ let myHp = 100, mySpeedBoostTimer = 0, mySlipTimer = 0, myPuddleCooldown = 0, my
 let myUltCooldown = 0, myShieldTimer = 0, myDashTimer = 0;
 let lastMoveDir = { x: 0, z: 1 };
 let carriedBot = null;
+let carriedRemotePlayer = null;
 let isRunning = false;
 let velX = 0, velZ = 0;
 
+// Diğer gerçek oyuncular { [socketId]: { id, key, name, actor, ... } }
+const remotePlayers = {};
+window.remotePlayers = remotePlayers;
+
 const npcBots = [];
 const SPAWN_POINTS = [
-    { x: 7,   z: -12 },
-    { x: -15, z: 11  },
+    { x: 2.0, z: 3.0 },
+    { x: 7.0, z: -12.0 },
+    { x: -15.0, z: 11.0 },
     { x: 2.5, z: 6.5 },
-    { x: 16,  z: -2  },
-    { x: -3,  z: 2.5 },
-    { x: -15, z: 4   },
-    { x: -2,  z: -4  }
+    { x: 16.0, z: -2.0 },
+    { x: -3.0, z: 2.5 },
+    { x: -15.0, z: 4.0 },
+    { x: -2.0, z: -4.0 }
 ];
 
-function rebuildActorsForSelectedCharacter() {
-    const myInfo = CHARACTER_ROSTER.find(c => c.key === selectedCharKey) || CHARACTER_ROSTER[0];
-    scene.remove(myActor.rootGroup);
-    myActor = createRiggedActor(myInfo.key, myInfo.name, myInfo.color);
-    myActor.rootGroup.position.set(2, 0, 3);
-    scene.add(myActor.rootGroup);
+function clearRemotePlayers() {
+    Object.keys(remotePlayers).forEach(pid => {
+        if (remotePlayers[pid]?.actor?.rootGroup) {
+            scene.remove(remotePlayers[pid].actor.rootGroup);
+        }
+        delete remotePlayers[pid];
+    });
+    carriedRemotePlayer = null;
+}
 
+function createBotEntry(charInfo, sp, idx, team = null) {
+    const botActor = createRiggedActor(charInfo.key, charInfo.name, charInfo.color);
+    botActor.rootGroup.position.set(sp.x, 0, sp.z);
+    scene.add(botActor.rootGroup);
+    return {
+        key: charInfo.key, name: charInfo.name, color: charInfo.color,
+        origX: sp.x, origZ: sp.z,
+        actor: botActor, hp: 100, team: team,
+        vx: (Math.random() - 0.5) * 0.06, vz: (Math.random() - 0.5) * 0.06,
+        knockbackVx: 0, knockbackVz: 0, staggerTimer: 0, knockedTimer: 0,
+        hitCooldown: 0, puddleCooldown: 0, attackCooldown: 90 + idx * 25,
+        ultCooldown: 240 + idx * 50, shieldTimer: 0, respawnTimer: 0,
+        heldItem: null, isThrownBot: false,
+        throwVx: 0, throwVy: 0, throwVz: 0, timer: 50 + idx * 20,
+        missionTitle: '', missionProgress: 0, alerted80: true, eliminations: 0,
+        chaosScore: 0, timesThrownOut: 0,
+        stats: { throws: 0, sabotages: 0, drinks: 0, knockouts: 0, terraceThrows: 0, timesThrownOut: 0, slips: 0 },
+        targetX: sp.x, targetY: 0, targetZ: sp.z, targetRotY: 0
+    };
+}
+
+function createRemotePlayerEntry(pData) {
+    const cKey = charKeyCozumle(pData.karakter);
+    const charInfo = CHARACTER_ROSTER.find(c => c.key === cKey) || CHARACTER_ROSTER[0];
+    const sp = SPAWN_POINTS[(pData.spawnIdx || 0) % SPAWN_POINTS.length];
+    const rpActor = createRiggedActor(charInfo.key, charInfo.name, charInfo.color);
+    rpActor.rootGroup.position.set(sp.x, 0, sp.z);
+    if (pData.takim === 'BLUE') rpActor.ringMesh.material.color.setHex(0x00d2ff);
+    else if (pData.takim === 'RED') rpActor.ringMesh.material.color.setHex(0xff2a36);
+    else rpActor.ringMesh.material.color.setHex(0x80ed99);
+    rpActor.hud.redraw(100, '', pData.takim || null);
+    scene.add(rpActor.rootGroup);
+
+    return {
+        id: pData.id,
+        key: charInfo.key,
+        name: charInfo.name,
+        color: charInfo.color,
+        team: pData.takim || null,
+        actor: rpActor,
+        hp: 100,
+        targetX: sp.x, targetY: 0, targetZ: sp.z, targetRotY: 0,
+        knockedTimer: 0,
+        respawnTimer: 0,
+        isThrown: false,
+        heldItemId: null,
+        chaosScore: 0,
+        missionTitle: pData.takim ? (pData.takim === 'BLUE' ? '🔵 Mavi Takım' : '🔴 Kırmızı Takım') : 'Kombo Görev [1/3]',
+        completedMission: false,
+        stats: { throws: 0, sabotages: 0, drinks: 0, knockouts: 0, terraceThrows: 0, timesThrownOut: 0, slips: 0 },
+        lastStatusText: ''
+    };
+}
+window.createRemotePlayerEntry = createRemotePlayerEntry;
+
+function rebuildActorsForSelectedCharacter(macVerisi = null) {
+    const activeMatch = macVerisi || window.aktifMacVerisi || null;
+
+    clearRemotePlayers();
     npcBots.forEach(b => scene.remove(b.actor.rootGroup));
     npcBots.length = 0;
 
+    if (activeMatch && activeMatch.oyuncular) {
+        const mySockId = window.socket ? window.socket.id : null;
+        const myServerData = mySockId ? activeMatch.oyuncular[mySockId] : null;
+
+        if (myServerData && myServerData.karakter) {
+            selectedCharKey = charKeyCozumle(myServerData.karakter);
+        }
+
+        const myInfo = CHARACTER_ROSTER.find(c => c.key === selectedCharKey) || CHARACTER_ROSTER[0];
+        const mySp = SPAWN_POINTS[(myServerData?.spawnIdx || 0) % SPAWN_POINTS.length];
+        scene.remove(myActor.rootGroup);
+        myActor = createRiggedActor(myInfo.key, myInfo.name, myInfo.color);
+        myActor.rootGroup.position.set(mySp.x, 0, mySp.z);
+        myActor.rootGroup.visible = !window.isSpectatorMode;
+        scene.add(myActor.rootGroup);
+
+        // Diğer gerçek oyuncuları sahneye ekle
+        Object.values(activeMatch.oyuncular).forEach(p => {
+            if (!p || p.id === mySockId || p.izleyiciMi) return;
+            remotePlayers[p.id] = createRemotePlayerEntry(p);
+        });
+
+        // Sadece sunucunun belirlediği botları oluştur (Bot Doldur KAPALIYSA 0 bot!)
+        const serverBots = Array.isArray(activeMatch.botlar) ? activeMatch.botlar : [];
+        serverBots.forEach((bData, idx) => {
+            const bKey = charKeyCozumle(bData.karakter || bData.isim);
+            const charInfo = CHARACTER_ROSTER.find(c => c.key === bKey) || CHARACTER_ROSTER[idx % CHARACTER_ROSTER.length];
+            const sp = SPAWN_POINTS[(bData.spawnIdx ?? (idx + 1)) % SPAWN_POINTS.length];
+            npcBots.push(createBotEntry(charInfo, sp, idx, bData.takim || null));
+        });
+        return;
+    }
+
+    // Lobi önizlemesi veya çevrimdışı mod (1 oyuncu + 7 bot)
+    const myInfo = CHARACTER_ROSTER.find(c => c.key === selectedCharKey) || CHARACTER_ROSTER[0];
+    scene.remove(myActor.rootGroup);
+    myActor = createRiggedActor(myInfo.key, myInfo.name, myInfo.color);
+    myActor.rootGroup.position.set(SPAWN_POINTS[0].x, 0, SPAWN_POINTS[0].z);
+    scene.add(myActor.rootGroup);
+
     const remainingChars = CHARACTER_ROSTER.filter(c => c.key !== selectedCharKey);
     remainingChars.forEach((c, idx) => {
-        const sp = SPAWN_POINTS[idx % SPAWN_POINTS.length];
-        const botActor = createRiggedActor(c.key, c.name, c.color);
-        botActor.rootGroup.position.set(sp.x, 0, sp.z);
-        scene.add(botActor.rootGroup);
-        npcBots.push({
-            key: c.key, name: c.name, color: c.color,
-            origX: sp.x, origZ: sp.z,
-            actor: botActor, hp: 100, team: null,
-            vx: (Math.random() - 0.5) * 0.06, vz: (Math.random() - 0.5) * 0.06,
-            knockbackVx: 0, knockbackVz: 0, staggerTimer: 0, knockedTimer: 0,
-            hitCooldown: 0, puddleCooldown: 0, attackCooldown: 90 + idx * 25,
-            ultCooldown: 240 + idx * 50, shieldTimer: 0,
-            heldItem: null, isThrownBot: false,
-            throwVx: 0, throwVy: 0, throwVz: 0, timer: 50 + idx * 20,
-            missionTitle: '', missionProgress: 0, alerted80: false, eliminations: 0
-        });
+        const sp = SPAWN_POINTS[(idx + 1) % SPAWN_POINTS.length];
+        npcBots.push(createBotEntry(c, sp, idx, null));
     });
 }
 rebuildActorsForSelectedCharacter();
 
 function areTeammates(teamA, teamB) {
-    return currentMode === 'team' && teamA && teamB && teamA === teamB;
+    return (typeof currentMode !== 'undefined' && currentMode === 'team') && teamA && teamB && teamA === teamB;
 }
 
-function damagePlayer(dmgAmount, pushDirX, pushDirZ, attackerName) {
-    if (myHitCooldown > 0 || myShieldTimer > 0 || gameState !== 'PLAYING') return;
-    myHitCooldown = 35;
-    myHp = Math.max(10, myHp - dmgAmount);
-    velX = pushDirX * 0.28;
-    velZ = pushDirZ * 0.28;
+// ============================================================================
+// HASAR, BAYILMA VE SÜPER GÜÇLER (GERÇEK OYUNCU + BOT DESTEKLİ)
+// ============================================================================
+
+function damagePlayer(dmgAmount, pushDirX, pushDirZ, attackerName, attackerRemoteId = null, staggerFrames = 0, statusLabel = null) {
+    if (window.isSpectatorMode) return;
+    if (window.playerRespawnTimer > 0 || window.myKnockedTimer > 0 || window.playerIsThrown) return;
+    if (myHitCooldown > 0 || myShieldTimer > 0 || (typeof gameState !== 'undefined' && gameState !== 'PLAYING')) return;
+
+    myHitCooldown = 30;
+    velX = (pushDirX || 0) * 0.28;
+    velZ = (pushDirZ || 0) * 0.28;
+    if (staggerFrames > 0) mySlipTimer = Math.max(mySlipTimer, Math.min(70, Math.round(staggerFrames * 0.55)));
     playSoundEffect('hit');
 
     const flash = document.getElementById('damage-flash');
-    flash.style.boxShadow = 'inset 0 0 90px rgba(230, 57, 70, 0.85)';
-    setTimeout(() => { flash.style.boxShadow = 'inset 0 0 80px rgba(230, 57, 70, 0)'; }, 220);
+    if (flash) {
+        flash.style.boxShadow = 'inset 0 0 90px rgba(230, 57, 70, 0.85)';
+        setTimeout(() => { flash.style.boxShadow = 'inset 0 0 80px rgba(230, 57, 70, 0)'; }, 220);
+    }
 
-    myActor.hud.redraw(myHp, myHp <= 40 ? "🍵 ÇAYA KOŞ!" : `-${dmgAmount} HP!`, myTeam);
-    document.getElementById('heldItemText').innerText = `💥 ${attackerName} sana saldırdı (-${dmgAmount} HP)! Canın: ${myHp} HP`;
+    const heldEl = document.getElementById('heldItemText');
+
+    // Can 0'a indiyse bayıl (Svedoğuz 1.5 sn erken ayılır!)
+    if (myHp - dmgAmount <= 0) {
+        myHp = 0;
+        window.myKnockedTimer = (selectedCharKey === 'svedoguz') ? 210 : 300;
+        myHitCooldown = 60;
+
+        if (heldItem) {
+            heldItem.vx = (pushDirX || 0) * 0.25;
+            heldItem.vz = (pushDirZ || 0) * 0.25;
+            heldItem.vy = 0.15;
+            heldItem.isThrown = true;
+            netEmit('esyaGuncelle', {
+                itemId: heldItem.id, action: 'throw',
+                x: heldItem.group.position.x, y: heldItem.group.position.y, z: heldItem.group.position.z,
+                vx: heldItem.vx, vy: heldItem.vy, vz: heldItem.vz
+            });
+            heldItem = null;
+        }
+        if (carriedBot) {
+            carriedBot.actor.rootGroup.position.y = 0;
+            carriedBot = null;
+        }
+        if (carriedRemotePlayer) {
+            netEmit('oyuncuTasi', {
+                action: 'drop', hedefId: carriedRemotePlayer.id,
+                x: myActor.rootGroup.position.x, y: 0, z: myActor.rootGroup.position.z
+            });
+            carriedRemotePlayer = null;
+        }
+        syncActionButtonsUI();
+
+        // Saldıran gerçek oyuncuysa ona nakavt kredisi gönder
+        if (attackerRemoteId) {
+            netEmit('oyuncuTasi', {
+                action: 'ko_credit',
+                hedefId: attackerRemoteId,
+                victimName: myActor.displayName
+            });
+        } else if (attackerName) {
+            const srcStr = String(attackerName);
+            const killerBot = npcBots.find(b => srcStr.includes(b.name));
+            if (killerBot && window.benHostMuyum !== false) {
+                if (killerBot.stats) killerBot.stats.knockouts++;
+                if (typeof awardBotChaos === 'function') awardBotChaos(killerBot, window.CHAOS_RULES?.KNOCKOUT || 50);
+                if (typeof registerBotComboAction === 'function') registerBotComboAction(killerBot, 'KNOCKOUT', 1);
+            }
+        }
+
+        if (myActor.dizzyStars) myActor.dizzyStars.visible = true;
+        myActor.hud.redraw(0, "💫 BAYILDIN!", typeof myTeam !== 'undefined' ? myTeam : null);
+        if (heldEl) heldEl.innerText = `💥 ${attackerName || 'Rakip'} seni bayılttı! Dikkat, seni terastan atabilirler!`;
+        return;
+    }
+
+    myHp = Math.max(0, myHp - dmgAmount);
+    myActor.hud.redraw(myHp, statusLabel || (myHp <= 40 ? "🍵 ÇAYA KOŞ!" : `-${dmgAmount} HP!`), typeof myTeam !== 'undefined' ? myTeam : null);
+    if (heldEl) heldEl.innerText = `💥 ${attackerName || 'Rakip'} sana saldırdı (-${dmgAmount} HP)! Canın: ${myHp} HP`;
 }
+window.damagePlayer = damagePlayer;
 
-function damageBot(bot, dmgAmount, pushDirX, pushDirZ, hitSourceLabel, attackerTeam = null) {
-    if (bot.knockedTimer > 0 || bot.hitCooldown > 0 || bot.shieldTimer > 0) return;
+function damageBot(bot, dmgAmount, pushDirX, pushDirZ, hitSourceLabel, attackerTeam = null, isFromNetwork = false) {
+    if (!bot || bot.knockedTimer > 0 || bot.hitCooldown > 0 || bot.shieldTimer > 0 || bot.respawnTimer > 0) return;
     if (areTeammates(attackerTeam, bot.team)) return;
+
+    // Online maçta Host değilsek hasarı yetkili Host'a gönder
+    if (!isFromNetwork && window.aktifMacVerisi && window.benHostMuyum === false) {
+        playSoundEffect('hit');
+        netEmit('botHasar', {
+            botKey: bot.key,
+            dmg: dmgAmount,
+            dirX: pushDirX,
+            dirZ: pushDirZ,
+            sourceName: hitSourceLabel,
+            attackerTeam: attackerTeam
+        });
+        return;
+    }
 
     if (bot.heldItem) {
         bot.heldItem.group.position.set(bot.actor.rootGroup.position.x, 0, bot.actor.rootGroup.position.z);
@@ -432,47 +628,81 @@ function damageBot(bot, dmgAmount, pushDirX, pushDirZ, hitSourceLabel, attackerT
     bot.knockbackVx = pushDirX * pushForce;
     bot.knockbackVz = pushDirZ * pushForce;
 
+    const heldEl = document.getElementById('heldItemText');
     if (bot.hp <= 0) {
         bot.knockedTimer = 480;
         bot.staggerTimer = 0;
         bot.actor.dizzyStars.visible = true;
         bot.actor.hud.redraw(0, "BAYGIN 8.0s", bot.team);
-        document.getElementById('heldItemText').innerText = `💥 ${bot.name} BAYILDI! (Hemen Omuzla ve Teras'tan At!)`;
+        if (!isFromNetwork && heldEl) heldEl.innerText = `💥 ${bot.name} BAYILDI! (Hemen Omuzla ve Teras'tan At!)`;
     } else {
         bot.staggerTimer = dmgAmount >= 25 ? 32 : 16;
         bot.actor.hud.redraw(bot.hp, bot.hp <= 65 ? "🍵 ÇAYA KOŞUYOR!" : "SARSILDI!", bot.team);
-        document.getElementById('heldItemText').innerText = `👊 ${hitSourceLabel} -> ${bot.name} -${dmgAmount} HP! (Kalan: ${bot.hp} HP)`;
+        if (!isFromNetwork && heldEl) heldEl.innerText = `👊 ${hitSourceLabel} -> ${bot.name} -${dmgAmount} HP! (Kalan: ${bot.hp} HP)`;
     }
 }
+window.damageBot = damageBot;
 
 // 8 Karakterin Aktif Süper Güç (Ulti) Motoru
-function executeCharacterUltimate(isPlayer, botRef = null) {
-    const charKey = isPlayer ? selectedCharKey : botRef.key;
-    const actor = isPlayer ? myActor : botRef.actor;
-    const pos = actor.rootGroup.position;
-    const team = isPlayer ? myTeam : botRef.team;
+function executeCharacterUltimate(isPlayer, botRef = null, isRemoteVisualOnly = false, overrideCharKey = null, overridePos = null) {
+    const charKey = overrideCharKey || (isPlayer ? selectedCharKey : botRef.key);
+    const actor = isRemoteVisualOnly ? null : (isPlayer ? myActor : botRef.actor);
+    const pos = overridePos || actor.rootGroup.position;
+    const team = isRemoteVisualOnly ? null : (isPlayer ? (typeof myTeam !== 'undefined' ? myTeam : null) : botRef.team);
     const charInfo = CHARACTER_ROSTER.find(c => c.key === charKey) || CHARACTER_ROSTER[0];
 
     playSoundEffect('ult');
-    actor.punchTimer = 18;
+    if (actor) actor.punchTimer = 18;
+
+    // Oyuncu kendi ultisini bastıysa diğer oyunculara görsel efekt yayını yap
+    if (isPlayer && !isRemoteVisualOnly) {
+        netEmit('superGucEfekt', { charKey, x: pos.x, z: pos.z });
+    }
 
     function affectNearbyEnemies(radius, dmg, pushMult, staggerFrames, statusLabel) {
-        if (!isPlayer && !areTeammates(team, myTeam)) {
+        if (isRemoteVisualOnly) return;
+
+        // Bot benim üzerime ulti attıysa bana hasar ver
+        if (!isPlayer && !areTeammates(team, typeof myTeam !== 'undefined' ? myTeam : null)) {
             const dx = myActor.rootGroup.position.x - pos.x;
             const dz = myActor.rootGroup.position.z - pos.z;
             const d = Math.hypot(dx, dz);
             if (d < radius && d > 0.01) {
-                damagePlayer(Math.round(dmg * 0.7), (dx / d) * pushMult, (dz / d) * pushMult, `${charInfo.name} (${charInfo.ultName})`);
+                damagePlayer(Math.round(dmg * 0.7), (dx / d) * pushMult, (dz / d) * pushMult, `${charInfo.name} (${charInfo.ultName})`, null, staggerFrames, statusLabel);
             }
         }
+
+        // Gerçek uzak oyunculara ulti hasarı gönder
+        if (isPlayer || window.benHostMuyum !== false) {
+            Object.values(remotePlayers).forEach(rp => {
+                if (!rp || rp.respawnTimer > 0 || rp.knockedTimer > 0 || areTeammates(team, rp.team)) return;
+                const rPos = rp.actor.rootGroup.position;
+                const dx = rPos.x - pos.x, dz = rPos.z - pos.z;
+                const d = Math.hypot(dx, dz);
+                if (d < radius && d > 0.01) {
+                    netEmit('oyuncuHasar', {
+                        hedefId: rp.id,
+                        dmg: Math.round(dmg * 0.8),
+                        dirX: (dx / d) * pushMult,
+                        dirZ: (dz / d) * pushMult,
+                        sourceName: `${charInfo.name} (${charInfo.ultName})`,
+                        staggerFrames,
+                        statusLabel
+                    });
+                }
+            });
+        }
+
+        // Botlara hasar ver
         npcBots.forEach(other => {
-            if (other === botRef || other === carriedBot || areTeammates(team, other.team)) return;
+            if (other === botRef || other === carriedBot || other.respawnTimer > 0 || areTeammates(team, other.team)) return;
             const dx = other.actor.rootGroup.position.x - pos.x;
             const dz = other.actor.rootGroup.position.z - pos.z;
             const d = Math.hypot(dx, dz);
             if (d < radius && d > 0.01) {
+                if (isPlayer) other._lastHitByPlayer = Date.now();
                 damageBot(other, dmg, (dx / d) * pushMult, (dz / d) * pushMult, charInfo.ultName, team);
-                if (staggerFrames > other.staggerTimer) {
+                if (window.benHostMuyum !== false && staggerFrames > other.staggerTimer) {
                     other.staggerTimer = staggerFrames;
                     other.actor.hud.redraw(other.hp, statusLabel, other.team);
                 }
@@ -480,86 +710,107 @@ function executeCharacterUltimate(isPlayer, botRef = null) {
         });
     }
 
+    const heldEl = document.getElementById('heldItemText');
+
     if (charKey === 'zabitator_ugur') {
         spawnHealVisualEffect(pos.x, pos.z, 0xffb703, 1.12, 1.4);
         spawnHealVisualEffect(pos.x, pos.z, 0xe63946, 1.09, 1.0);
         affectNearbyEnemies(4.8, 26, 1.75, 55, "MEGAFON ŞOKU! 📢");
-        if (isPlayer) document.getElementById('heldItemText').innerText = `📢 MEGAFON ŞOK DALGASI: "DAĞILIN ULAN!" Etrafındaki herkes uçtu!`;
+        if (isPlayer && heldEl) heldEl.innerText = `📢 MEGAFON ŞOK DALGASI: "DAĞILIN ULAN!" Etrafındaki herkes uçtu!`;
     } else if (charKey === 'mertoli') {
-        if (isPlayer) myShieldTimer = 300;
-        else botRef.shieldTimer = 300;
-        actor.shieldMesh.material.color.setHex(0xffb703);
-        actor.shieldMesh.visible = true;
+        if (!isRemoteVisualOnly) {
+            if (isPlayer) myShieldTimer = 300;
+            else if (botRef) botRef.shieldTimer = 300;
+            if (actor) { actor.shieldMesh.material.color.setHex(0xffb703); actor.shieldMesh.visible = true; }
+        }
         spawnHealVisualEffect(pos.x, pos.z, 0xffb703, 1.08, 1.1);
         affectNearbyEnemies(3.6, 15, 1.5, 40, "GÜNDEM DIŞI! 📿");
-        if (isPlayer) document.getElementById('heldItemText').innerText = `📿 MECLİS DOKUNULMAZLIĞI: 5 Saniye Altın Kalkan Aktif!`;
+        if (isPlayer && heldEl) heldEl.innerText = `📿 MECLİS DOKUNULMAZLIĞI: 5 Saniye Altın Kalkan Aktif!`;
     } else if (charKey === 'siber_sukru') {
         spawnHealVisualEffect(pos.x, pos.z, 0x00f5d4, 1.11, 1.3);
         affectNearbyEnemies(4.4, 22, 1.2, 80, "SİBER ŞOK! ⚡");
-        worldItems.forEach(it => {
-            if (it.isTech && it !== heldItem && Math.hypot(it.group.position.x - pos.x, it.group.position.z - pos.z) < 7.5) {
-                it.vx = (Math.random() - 0.5) * 0.5; it.vz = (Math.random() - 0.5) * 0.5; it.vy = 0.26;
-                it.isThrown = true; it.thrownBy = isPlayer ? 'PLAYER' : botRef;
-            }
-        });
-        if (isPlayer) document.getElementById('heldItemText').innerText = `⌨️ RGB SİBER ŞOK: Rakipler çarpıldı ve elektronik eşyalar havaya fırladı!`;
+        if (!isRemoteVisualOnly) {
+            worldItems.forEach(it => {
+                if (it.isTech && it !== heldItem && Math.hypot(it.group.position.x - pos.x, it.group.position.z - pos.z) < 7.5) {
+                    it.vx = (Math.random() - 0.5) * 0.5; it.vz = (Math.random() - 0.5) * 0.5; it.vy = 0.26;
+                    it.isThrown = true; it.thrownBy = isPlayer ? 'PLAYER' : botRef;
+                    if (isPlayer) {
+                        netEmit('esyaGuncelle', { itemId: it.id, action: 'throw', x: it.group.position.x, y: it.group.position.y, z: it.group.position.z, vx: it.vx, vy: it.vy, vz: it.vz });
+                    }
+                }
+            });
+        }
+        if (isPlayer && heldEl) heldEl.innerText = `⌨️ RGB SİBER ŞOK: Rakipler çarpıldı ve elektronik eşyalar havaya fırladı!`;
     } else if (charKey === 'zaffline') {
         spawnHealVisualEffect(pos.x, pos.z, 0xffffff, 1.14, 1.5);
         affectNearbyEnemies(4.5, 12, 0.8, 120, "FLAŞ KÖRÜ! 📸");
-        if (isPlayer) {
+        if (isPlayer && !isRemoteVisualOnly) {
             mySpeedBoostTimer = 240; myShieldTimer = 180;
             actor.shieldMesh.material.color.setHex(0x90e0ef); actor.shieldMesh.visible = true;
-            document.getElementById('heldItemText').innerText = `📸 404 HAYALET FLAŞI: Rakipler kör oldu, 4 sn Hayalet Hızı kazandın!`;
+            if (heldEl) heldEl.innerText = `📸 404 HAYALET FLAŞI: Rakipler kör oldu, 4 sn Hayalet Hızı kazandın!`;
         }
     } else if (charKey === 'madik_osman') {
-        if (isPlayer) {
-            myHp = Math.min(100, myHp + 35); myActor.hud.redraw(myHp, "+35 HP AŞI! 💉", myTeam);
-        } else {
-            botRef.hp = Math.min(100, botRef.hp + 35); botRef.actor.hud.redraw(botRef.hp, "+35 HP AŞI! 💉", botRef.team);
+        if (!isRemoteVisualOnly) {
+            if (isPlayer) {
+                myHp = Math.min(100, myHp + 35); myActor.hud.redraw(myHp, "+35 HP AŞI! 💉", typeof myTeam !== 'undefined' ? myTeam : null);
+            } else if (botRef) {
+                botRef.hp = Math.min(100, botRef.hp + 35); botRef.actor.hud.redraw(botRef.hp, "+35 HP AŞI! 💉", botRef.team);
+            }
         }
-        addWaterPuddle(pos.x, pos.z, 1.45, "Madik Osman'ın Köpük Tuzağı");
+        addWaterPuddle(pos.x, pos.z, 1.45, "Madik Osman'ın Köpük Tuzağı", false, 'foam');
         spawnHealVisualEffect(pos.x, pos.z, 0x00d2ff, 1.07, 1.1);
-        if (isPlayer) document.getElementById('heldItemText').innerText = `💉 BAYTAR AŞISI: +35 HP Şifa Aldın ve Yere Kaygan Köpük Tuzağı Bıraktın!`;
+        if (isPlayer && heldEl) heldEl.innerText = `💉 BAYTAR AŞISI: +35 HP Şifa Aldın ve Yere Kaygan Köpük Tuzağı Bıraktın!`;
     } else if (charKey === 'berlinyo') {
         spawnHealVisualEffect(pos.x, pos.z, 0xe63946, 1.09, 1.1);
-        if (isPlayer) {
-            myDashTimer = 22; mySpeedBoostTimer = 120;
-            velX = lastMoveDir.x * 0.42; velZ = lastMoveDir.z * 0.42;
-            document.getElementById('heldItemText').innerText = `🎸 FORVET DEPARI: Berlinyo roket gibi ileri atıldı!`;
-        } else {
-            botRef.vx *= 2.8; botRef.vz *= 2.8;
+        if (!isRemoteVisualOnly) {
+            if (isPlayer) {
+                myDashTimer = 22; mySpeedBoostTimer = 120;
+                velX = lastMoveDir.x * 0.42; velZ = lastMoveDir.z * 0.42;
+                if (heldEl) heldEl.innerText = `🎸 FORVET DEPARI: Berlinyo roket gibi ileri atıldı!`;
+            } else if (botRef) {
+                botRef.vx *= 2.8; botRef.vz *= 2.8;
+            }
         }
         affectNearbyEnemies(3.4, 30, 1.6, 50, "OMUZ DARBESİ! 🎸");
     } else if (charKey === 'svedoguz') {
-        if (isPlayer) {
-            myHp = Math.min(100, myHp + 25); mySpeedBoostTimer = 150;
-            myActor.hud.redraw(myHp, "FIKA GÜCÜ! ☕", myTeam);
-        } else {
-            botRef.hp = Math.min(100, botRef.hp + 25);
+        if (!isRemoteVisualOnly) {
+            if (isPlayer) {
+                myHp = Math.min(100, myHp + 25); mySpeedBoostTimer = 150;
+                myActor.hud.redraw(myHp, "FIKA GÜCÜ! ☕", typeof myTeam !== 'undefined' ? myTeam : null);
+            } else if (botRef) {
+                botRef.hp = Math.min(100, botRef.hp + 25);
+            }
         }
         spawnHealVisualEffect(pos.x, pos.z, 0x48cae4, 1.11, 1.3);
         affectNearbyEnemies(4.3, 18, 0.5, 140, "DONDU! ❄️");
-        if (isPlayer) document.getElementById('heldItemText').innerText = `☕ KUZEY FIRTINASI: +25 HP Kahve Keyfi & Rakipler Soğuktan Dondu!`;
+        if (isPlayer && heldEl) heldEl.innerText = `☕ KUZEY FIRTINASI: +25 HP Kahve Keyfi & Rakipler Soğuktan Dondu!`;
     } else if (charKey === 'yaban_ozan') {
-        actor.spinTimer = 26;
+        if (actor) actor.spinTimer = 26;
         spawnHealVisualEffect(pos.x, pos.z, 0xe9c46a, 1.12, 1.4);
         affectNearbyEnemies(4.4, 26, 1.65, 55, "MİKROFON DARBESİ! 🎤");
-        worldItems.forEach(it => {
-            if (it !== heldItem && Math.hypot(it.group.position.x - pos.x, it.group.position.z - pos.z) < 4.5) {
-                const dx = it.group.position.x - pos.x, dz = it.group.position.z - pos.z;
-                const d = Math.hypot(dx, dz) || 1;
-                it.vx = (dx / d) * 0.45; it.vz = (dz / d) * 0.45; it.vy = 0.22;
-                it.isThrown = true; it.thrownBy = isPlayer ? 'PLAYER' : botRef;
-            }
-        });
-        if (isPlayer) document.getElementById('heldItemText').innerText = `🎤 BOOM MİKROFON KASIRGASI: Etrafındaki tüm rakipler ve eşyalar savruldu!`;
+        if (!isRemoteVisualOnly) {
+            worldItems.forEach(it => {
+                if (it !== heldItem && Math.hypot(it.group.position.x - pos.x, it.group.position.z - pos.z) < 4.5) {
+                    const dx = it.group.position.x - pos.x, dz = it.group.position.z - pos.z;
+                    const d = Math.hypot(dx, dz) || 1;
+                    it.vx = (dx / d) * 0.45; it.vz = (dz / d) * 0.45; it.vy = 0.22;
+                    it.isThrown = true; it.thrownBy = isPlayer ? 'PLAYER' : botRef;
+                    if (isPlayer) {
+                        netEmit('esyaGuncelle', { itemId: it.id, action: 'throw', x: it.group.position.x, y: it.group.position.y, z: it.group.position.z, vx: it.vx, vy: it.vy, vz: it.vz });
+                    }
+                }
+            });
+        }
+        if (isPlayer && heldEl) heldEl.innerText = `🎤 BOOM MİKROFON KASIRGASI: Etrafındaki tüm rakipler ve eşyalar savruldu!`;
     }
 }
+window.executeCharacterUltimate = executeCharacterUltimate;
 
 function handleMySuperPower() {
-    if (gameState !== 'PLAYING' || mySlipTimer > 0) return;
+    if (window.isSpectatorMode || (typeof gameState !== 'undefined' && gameState !== 'PLAYING') || mySlipTimer > 0) return;
     if (myUltCooldown > 0) {
-        document.getElementById('heldItemText').innerText = `⏳ Süper Gücün Doluyor: ${Math.ceil(myUltCooldown / 60)} saniye kaldı!`;
+        const heldEl = document.getElementById('heldItemText');
+        if (heldEl) heldEl.innerText = `⏳ Süper Gücün Doluyor: ${Math.ceil(myUltCooldown / 60)} saniye kaldı!`;
         return;
     }
     const myInfo = CHARACTER_ROSTER.find(c => c.key === selectedCharKey) || CHARACTER_ROSTER[0];
@@ -567,6 +818,7 @@ function handleMySuperPower() {
     executeCharacterUltimate(true, null);
     updateSuperButtonUI();
 }
+window.handleMySuperPower = handleMySuperPower;
 
 function updateSuperButtonUI() {
     const btn = document.getElementById('btn-super');
@@ -585,7 +837,7 @@ function syncActionButtonsUI() {
     const btnTut = document.getElementById('btn-tut');
     const btnBirak = document.getElementById('btn-birak');
     if (!btnTut || !btnBirak) return;
-    if (heldItem || carriedBot) {
+    if (heldItem || carriedBot || carriedRemotePlayer) {
         btnTut.style.background = 'radial-gradient(circle at 35% 30%, #ff5a5f, #d90429)';
         btnTut.innerHTML = `🚀 FIRLAT<br><span style="font-size:11px;">Uzağa [E]</span>`;
         btnBirak.style.display = 'flex';
@@ -618,15 +870,32 @@ function getPlacementTarget() {
 }
 
 function handleYereDizBirak() {
-    if (gameState !== 'PLAYING' || mySlipTimer > 0) return;
+    if (window.isSpectatorMode || (typeof gameState !== 'undefined' && gameState !== 'PLAYING') || mySlipTimer > 0) return;
     const target = getPlacementTarget();
+    const heldEl = document.getElementById('heldItemText');
+
+    if (carriedRemotePlayer) {
+        netEmit('oyuncuTasi', {
+            action: 'drop',
+            hedefId: carriedRemotePlayer.id,
+            x: target.x, y: 0, z: target.z
+        });
+        carriedRemotePlayer.actor.isLimp = false;
+        carriedRemotePlayer.actor.rootGroup.position.set(target.x, 0, target.z);
+        carriedRemotePlayer.actor.bodyPostureGroup.rotation.set(0, 0, 0);
+        carriedRemotePlayer.actor.modelHolder.position.set(0, 0, 0);
+        if (heldEl) heldEl.innerText = `📦 ${carriedRemotePlayer.name} yavaşça yere bırakıldı.`;
+        carriedRemotePlayer = null;
+        syncActionButtonsUI();
+        return;
+    }
 
     if (carriedBot) {
         carriedBot.actor.isLimp = false;
         carriedBot.actor.rootGroup.position.set(target.x, 0, target.z);
         carriedBot.actor.bodyPostureGroup.rotation.set(0, 0, 0);
         carriedBot.actor.modelHolder.position.set(0, 0, 0);
-        document.getElementById('heldItemText').innerText = `📦 ${carriedBot.name} yavaşça yere bırakıldı.`;
+        if (heldEl) heldEl.innerText = `📦 ${carriedBot.name} yavaşça yere bırakıldı.`;
         carriedBot = null;
         syncActionButtonsUI();
         return;
@@ -640,25 +909,60 @@ function handleYereDizBirak() {
         heldItem.isThrown = false;
         heldItem.isBarricade = (heldItem.weight === 'heavy' || heldItem.weight === 'medium');
 
+        netEmit('esyaGuncelle', {
+            itemId: heldItem.id, action: 'place',
+            x: target.x, y: 0, z: target.z, rotY: target.rotY,
+            isBarricade: heldItem.isBarricade
+        });
+
         spawnHealVisualEffect(target.x, target.z, target.snappedToDoor ? 0xffb800 : 0x80ed99);
-        document.getElementById('heldItemText').innerText = target.snappedToDoor
-            ? `🚧 KAPI BARİKATI KURULDU: ${heldItem.name} kapı girişine kilitlendi!`
-            : `📦 ${heldItem.name} düzgünce yere dizildi!`;
+        if (heldEl) {
+            heldEl.innerText = target.snappedToDoor
+                ? `🚧 KAPI BARİKATI KURULDU: ${heldItem.name} kapı girişine kilitlendi!`
+                : `📦 ${heldItem.name} düzgünce yere dizildi!`;
+        }
 
         heldItem = null;
         syncActionButtonsUI();
-        updateMissionUI();
+        if (typeof updateMissionUI === 'function') updateMissionUI();
     }
 }
+window.handleYereDizBirak = handleYereDizBirak;
 
 function handleTutFirlat() {
-    if (gameState !== 'PLAYING' || mySlipTimer > 0) return;
+    if (window.isSpectatorMode || (typeof gameState !== 'undefined' && gameState !== 'PLAYING') || mySlipTimer > 0) return;
     const mePos = myActor.rootGroup.position;
+    const heldEl = document.getElementById('heldItemText');
 
+    // 1. Omuzda GERÇEK OYUNCU varsa fırlat!
+    if (carriedRemotePlayer) {
+        myActor.punchTimer = 16;
+        const rp = carriedRemotePlayer;
+        rp.actor.isLimp = false;
+        const tx = mePos.x + lastMoveDir.x * 0.9;
+        const ty = mePos.y + FIXED_CHAR_HEIGHT * 0.65;
+        const tz = mePos.z + lastMoveDir.z * 0.9;
+        netEmit('oyuncuTasi', {
+            action: 'throw',
+            hedefId: rp.id,
+            x: tx, y: ty, z: tz,
+            vx: lastMoveDir.x * 0.46,
+            vy: 0.24,
+            vz: lastMoveDir.z * 0.46
+        });
+        if (heldEl) heldEl.innerText = `🚀 ${rp.name} HAVAYA FIRLATILDI!`;
+        carriedRemotePlayer = null;
+        syncActionButtonsUI();
+        return;
+    }
+
+    // 2. Omuzda BOT varsa fırlat!
     if (carriedBot) {
         myActor.punchTimer = 16;
         carriedBot.actor.isLimp = false;
         carriedBot.isThrownBot = true;
+        carriedBot.throwFrames = 0;
+        carriedBot.thrownByBot = null;
         carriedBot.throwVx = lastMoveDir.x * 0.46;
         carriedBot.throwVz = lastMoveDir.z * 0.46;
         carriedBot.throwVy = 0.24;
@@ -667,15 +971,18 @@ function handleTutFirlat() {
             mePos.y + FIXED_CHAR_HEIGHT * 0.65,
             mePos.z + lastMoveDir.z * 0.9
         );
-        document.getElementById('heldItemText').innerText = `🚀 ${carriedBot.name} HAVAYA FIRLATILDI!`;
+        if (heldEl) heldEl.innerText = `🚀 ${carriedBot.name} HAVAYA FIRLATILDI!`;
         carriedBot = null;
         syncActionButtonsUI();
         return;
     }
 
+    // 3. Elde EŞYA varsa fırlat!
     if (heldItem) {
         myActor.punchTimer = 14;
-        const power = heldItem.weight === 'heavy' ? 0.38 : (heldItem.weight === 'medium' ? 0.52 : 0.65);
+        let power = heldItem.weight === 'heavy' ? 0.38 : (heldItem.weight === 'medium' ? 0.52 : 0.65);
+        if (selectedCharKey === 'siber_sukru' && heldItem.isTech) power *= 1.2;
+
         heldItem.vx = lastMoveDir.x * power;
         heldItem.vz = lastMoveDir.z * power;
         heldItem.vy = 0.18;
@@ -683,31 +990,57 @@ function handleTutFirlat() {
         heldItem.thrownBy = 'PLAYER';
         heldItem.isBarricade = false;
         heldItem.group.rotation.set(0, 0, 0);
+
+        netEmit('esyaGuncelle', {
+            itemId: heldItem.id, action: 'throw',
+            x: heldItem.group.position.x, y: heldItem.group.position.y, z: heldItem.group.position.z,
+            vx: heldItem.vx, vy: heldItem.vy, vz: heldItem.vz
+        });
+
         heldItem = null;
-        document.getElementById('heldItemText').innerText = "Elin Boş";
+        if (heldEl) heldEl.innerText = "Elin Boş";
         syncActionButtonsUI();
         return;
     }
 
-    for (const bot of npcBots) {
-        if (bot.knockedTimer > 0 && !bot.isThrownBot) {
-            const d = Math.hypot(mePos.x - bot.actor.rootGroup.position.x, mePos.z - bot.actor.rootGroup.position.z);
+    // 4. Yerde BAYGIN GERÇEK OYUNCU varsa omuzla!
+    for (const rp of Object.values(remotePlayers)) {
+        if (rp.knockedTimer > 0 && !rp.isThrown && rp.respawnTimer <= 0 && !areTeammates(typeof myTeam !== 'undefined' ? myTeam : null, rp.team)) {
+            const d = Math.hypot(mePos.x - rp.actor.rootGroup.position.x, mePos.z - rp.actor.rootGroup.position.z);
             if (d < 2.6) {
-                carriedBot = bot;
-                carriedBot.actor.isLimp = true;
+                carriedRemotePlayer = rp;
+                rp.actor.isLimp = true;
                 myActor.pickupBendTimer = 18;
-                document.getElementById('heldItemText').innerText = `🔥 Omuzunda: ${bot.name} ([🚀 FIRLAT] ile Uçur veya [📦 DİZ] ile Bırak)`;
+                netEmit('oyuncuTasi', { action: 'pickup', hedefId: rp.id });
+                if (heldEl) heldEl.innerText = `🔥 Omuzunda: ${rp.name} ([🚀 FIRLAT] ile Dar Teras'tan Uçur!)`;
                 syncActionButtonsUI();
                 return;
             }
         }
     }
 
+    // 5. Yerde BAYGIN BOT varsa omuzla!
+    for (const bot of npcBots) {
+        if (bot.knockedTimer > 0 && !bot.isThrownBot && bot.respawnTimer <= 0) {
+            const d = Math.hypot(mePos.x - bot.actor.rootGroup.position.x, mePos.z - bot.actor.rootGroup.position.z);
+            if (d < 2.6) {
+                carriedBot = bot;
+                carriedBot.actor.isLimp = true;
+                myActor.pickupBendTimer = 18;
+                if (heldEl) heldEl.innerText = `🔥 Omuzunda: ${bot.name} ([🚀 FIRLAT] ile Uçur veya [📦 DİZ] ile Bırak)`;
+                syncActionButtonsUI();
+                return;
+            }
+        }
+    }
+
+    // 6. Yakındaki EŞYAYI al!
     const grabRange = selectedCharKey === 'yaban_ozan' ? 3.5 : 2.8;
     let closest = null, minDist = grabRange;
     worldItems.forEach(item => {
         if (item.isThrown) return;
         if (npcBots.some(b => b.heldItem === item)) return;
+        if (Object.values(remotePlayers).some(rp => rp.heldItemId === item.id)) return;
         const d = Math.hypot(mePos.x - item.group.position.x, mePos.z - item.group.position.z);
         if (d < minDist) { minDist = d; closest = item; }
     });
@@ -715,41 +1048,83 @@ function handleTutFirlat() {
     if (closest) {
         const dx = closest.group.position.x - mePos.x;
         const dz = closest.group.position.z - mePos.z;
-        if (Math.hypot(dx, dz) > 0.05) {
+        const dist = Math.hypot(dx, dz);
+        if (dist > 0.05) {
             myActor.rootGroup.rotation.y = Math.atan2(dx, dz);
-            lastMoveDir = { x: dx / Math.hypot(dx, dz), z: dz / Math.hypot(dx, dz) };
+            lastMoveDir = { x: dx / dist, z: dz / dist };
         }
         heldItem = closest;
         heldItem.isBarricade = false;
         heldItem.liftProgress = 0;
         myActor.pickupBendTimer = 18;
-        document.getElementById('heldItemText').innerText = `Ellerinde: ${closest.name} ([🚀 FIRLAT] veya [📦 DİZ / BIRAK])`;
+        netEmit('esyaGuncelle', { itemId: heldItem.id, action: 'hold' });
+        if (heldEl) heldEl.innerText = `Ellerinde: ${closest.name} ([🚀 FIRLAT] veya [📦 DİZ / BIRAK])`;
         syncActionButtonsUI();
     }
 }
+window.handleTutFirlat = handleTutFirlat;
 
 function handleVur() {
-    if (gameState !== 'PLAYING' || mySlipTimer > 0) return;
+    if (window.isSpectatorMode || (typeof gameState !== 'undefined' && gameState !== 'PLAYING') || mySlipTimer > 0) return;
     myActor.punchTimer = 14;
     const mePos = myActor.rootGroup.position;
+    const pushMult = selectedCharKey === 'zabitator_ugur' ? 1.25 : 1.0;
+    const myT = typeof myTeam !== 'undefined' ? myTeam : null;
 
+    // Botlara yumruk
     npcBots.forEach(bot => {
+        if (bot.respawnTimer > 0) return;
         const dx = bot.actor.rootGroup.position.x - mePos.x;
         const dz = bot.actor.rootGroup.position.z - mePos.z;
         const d = Math.hypot(dx, dz);
         if (d < 2.6 && d > 0.001) {
-            damageBot(bot, 22, dx / d, dz / d, "Yumruk", myTeam);
+            bot._lastHitByPlayer = Date.now();
+            damageBot(bot, 22, (dx / d) * pushMult, (dz / d) * pushMult, "Yumruk", myT);
+        }
+    });
+
+    // Gerçek uzak oyunculara yumruk
+    Object.values(remotePlayers).forEach(rp => {
+        if (rp.respawnTimer > 0 || rp.knockedTimer > 0 || areTeammates(myT, rp.team)) return;
+        const dx = rp.actor.rootGroup.position.x - mePos.x;
+        const dz = rp.actor.rootGroup.position.z - mePos.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 2.6 && d > 0.001) {
+            playSoundEffect('hit');
+            netEmit('oyuncuHasar', {
+                hedefId: rp.id,
+                dmg: 22,
+                dirX: (dx / d) * pushMult,
+                dirZ: (dz / d) * pushMult,
+                sourceName: `${myActor.displayName} Yumruğu`
+            });
         }
     });
 }
+window.handleVur = handleVur;
 
 function getSmartNextPoint(bx, bz, targetX, targetZ, targetRoomName) {
     const botRoom = getRoomInfoAt(bx, bz).name;
     if (botRoom === targetRoomName) return { x: targetX, z: targetZ };
 
+    // Terasa götürme rotası
+    if (targetRoomName === 'DAR TERAS' || (targetRoomName && targetRoomName.includes('TERAS'))) {
+        if (bz < -6.2) {
+            if (bx < -6) return { x: -14.0, z: -4.2 };
+            if (bx < 4) return { x: -1.0, z: -4.2 };
+            return { x: 8.0, z: -4.2 };
+        }
+        if (bz < -2.0) return { x: 2.0, z: 0.5 };
+        if (bx < -8.2 && bz >= 10.2) return { x: -7.0, z: 11.0 };
+        if (bx < -8.2) return { x: -7.0, z: 4.0 };
+        if (bx > 12.2) return { x: 10.5, z: 2.0 };
+        if (bz < 11.8) return { x: 2.5, z: 13.5 };
+        return { x: targetX, z: targetZ };
+    }
+
     if (bz < -6.2) {
         if (bx < -6) return { x: -14.0, z: -4.2 };
-        if (bx < 4)  return { x: -1.0,  z: -4.2 };
+        if (bx < 4) return { x: -1.0, z: -4.2 };
         return { x: 8.0, z: -4.2 };
     }
     if (bz > 10.2 && bx < -8.2) return { x: -7.0, z: 11.0 };
