@@ -1363,3 +1363,323 @@ function canMoveTo(nx, nz, allowOverRail = false, ignoreBarricades = false) {
     if (allowOverRail) return true;
     return nx > -21.5 && nx < 21.5 && nz > -17.5 && nz < 16.8;
 }
+// ============================================================================
+// 3D PASTEL OYUNCAK EV (DOLLHOUSE) GÖRSEL YÜKSELTME KATMANI
+// ============================================================================
+(function applyPastelToyHouseTheme() {
+    if (typeof THREE === 'undefined' || typeof scene === 'undefined' || typeof renderer === 'undefined') return;
+    if (window.__pastelToyThemeApplied) return;
+    window.__pastelToyThemeApplied = true;
+
+    const DAY_SKY_COLOR = new THREE.Color(0x9bd7ff);
+    const DAY_FOG_COLOR = new THREE.Color(0xc4e8ff);
+    const NIGHT_SKY_COLOR = new THREE.Color(0x0b1224);
+    const NIGHT_FOG_COLOR = new THREE.Color(0x0f172a);
+
+    // 1. RENDERER & STÜDYO TON AYARI
+    try {
+        if (THREE.ACESFilmicToneMapping !== undefined) {
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.08;
+        }
+        if ('outputColorSpace' in renderer && THREE.SRGBColorSpace) {
+            renderer.outputColorSpace = THREE.SRGBColorSpace;
+        } else if ('outputEncoding' in renderer && THREE.sRGBEncoding) {
+            renderer.outputEncoding = THREE.sRGBEncoding;
+        }
+    } catch (e) { }
+
+    scene.background = DAY_SKY_COLOR.clone();
+    scene.fog = new THREE.Fog(DAY_FOG_COLOR.getHex(), 38, 86);
+
+    // 2. SICAK PASTEL AYDINLATMA (Mobilde ekstra gölge maliyeti oluşturmaz)
+    if (typeof hemiLight !== 'undefined' && hemiLight) {
+        hemiLight.color.setHex(0xfff7eb);
+        hemiLight.groundColor.setHex(0xcbdcf5);
+    }
+    if (typeof dirLight !== 'undefined' && dirLight) {
+        dirLight.color.setHex(0xfff0d8);
+    }
+
+    const pastelRimLight = new THREE.DirectionalLight(0xd8ecff, 0.34);
+    pastelRimLight.position.set(-18, 20, -14);
+    pastelRimLight.castShadow = false;
+    scene.add(pastelRimLight);
+
+    const pastelWarmBounce = new THREE.DirectionalLight(0xffe1c6, 0.22);
+    pastelWarmBounce.position.set(16, 12, 18);
+    pastelWarmBounce.castShadow = false;
+    scene.add(pastelWarmBounce);
+
+    // 3. KORUNMASI GEREKEN ETKİLEŞİMLİ ÖĞELERİ İŞARETLE
+    const protectedRoots = new Set();
+    function collectRoot(obj) {
+        if (!obj) return;
+        protectedRoots.add(obj);
+    }
+    if (typeof sabotageNodes !== 'undefined') {
+        sabotageNodes.forEach(n => { collectRoot(n.mesh); collectRoot(n.group); collectRoot(n.arrow); collectRoot(n.banner); });
+    }
+    if (typeof healStations !== 'undefined') {
+        healStations.forEach(s => { collectRoot(s.mesh); collectRoot(s.group); collectRoot(s.auraRing); collectRoot(s.banner); });
+    }
+    if (typeof slipperyPuddles !== 'undefined') {
+        slipperyPuddles.forEach(p => { collectRoot(p.mesh); collectRoot(p.group); });
+    }
+
+    const doorRoots = new Set();
+    if (typeof doors !== 'undefined') {
+        doors.forEach(d => { if (d.pivot) doorRoots.add(d.pivot); if (d.mesh) doorRoots.add(d.mesh); });
+    }
+    const itemRoots = new Set();
+    if (typeof worldItems !== 'undefined') {
+        worldItems.forEach(it => { if (it.group) itemRoots.add(it.group); });
+    }
+
+    function hasAncestorIn(obj, rootSet) {
+        let cur = obj;
+        while (cur) {
+            if (rootSet.has(cur)) return true;
+            cur = cur.parent;
+        }
+        return false;
+    }
+
+    // 4. MAT VİNİL OYUNCAK MATERYAL DÖNÜŞÜMÜ VE MAKET DUVAR ÜST ŞERİDİ
+    const wallCapMat = new THREE.MeshStandardMaterial({
+        color: 0xfff4e6,
+        roughness: 0.78,
+        metalness: 0.02
+    });
+    const wallCapsToAdd = [];
+    const tmpBox = new THREE.Box3();
+    const tmpSize = new THREE.Vector3();
+    const tmpCenter = new THREE.Vector3();
+    const hsl = { h: 0, s: 0, l: 0 };
+
+    scene.traverse(obj => {
+        if (!obj.isMesh || !obj.material) return;
+        if (hasAncestorIn(obj, protectedRoots)) return;
+
+        const isItemMesh = hasAncestorIn(obj, itemRoots);
+        const isDoorMesh = hasAncestorIn(obj, doorRoots);
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+
+        mats.forEach(mat => {
+            if (!mat || mat.transparent && mat.opacity < 0.65) return;
+            if ('roughness' in mat) mat.roughness = Math.max(0.62, Math.min(0.84, mat.roughness || 0.72));
+            if ('metalness' in mat) mat.metalness = Math.min(0.08, mat.metalness || 0.04);
+
+            // Dokusuz renkli yüzeyleri yumuşak pastel oyuncak paletine yaklaştır
+            if (mat.color && !mat.map) {
+                mat.color.getHSL(hsl);
+                if (hsl.l < 0.22 && !isItemMesh) {
+                    // Çok koyu duvar/zeminleri sıcak pastel gri-kreme aç
+                    hsl.l = Math.min(0.76, hsl.l + 0.34);
+                    hsl.s = Math.min(0.32, hsl.s);
+                    mat.color.setHSL(hsl.h, hsl.s, hsl.l);
+                } else {
+                    // Aşırı sert doygunluğu yumuşatıp parlaklığı oyuncak estetiğine çek
+                    hsl.s = Math.min(0.62, hsl.s * 0.85);
+                    hsl.l = Math.max(0.46, Math.min(0.84, hsl.l * 0.92 + 0.09));
+                    mat.color.setHSL(hsl.h, hsl.s, hsl.l);
+                }
+            }
+            mat.needsUpdate = true;
+        });
+
+        // Kesit duvarları algıla ve üst kenarlarına temiz krem maket şeridi ekle
+        if (!isItemMesh && !isDoorMesh && obj.geometry) {
+            obj.updateWorldMatrix(true, false);
+            tmpBox.setFromObject(obj);
+            tmpBox.getSize(tmpSize);
+            tmpBox.getCenter(tmpCenter);
+
+            const isVerticalWall = tmpSize.y >= 1.7 && tmpSize.y <= 5.5 &&
+                tmpBox.min.y <= 0.35 &&
+                (tmpSize.x <= 0.85 || tmpSize.z <= 0.85) &&
+                Math.max(tmpSize.x, tmpSize.z) >= 1.1;
+
+            if (isVerticalWall) {
+                const capGeo = new THREE.BoxGeometry(tmpSize.x + 0.05, 0.11, tmpSize.z + 0.05);
+                const capMesh = new THREE.Mesh(capGeo, wallCapMat);
+                capMesh.position.set(tmpCenter.x, tmpBox.max.y + 0.045, tmpCenter.z);
+                capMesh.receiveShadow = false;
+                capMesh.castShadow = false;
+                wallCapsToAdd.push(capMesh);
+            }
+        }
+    });
+    wallCapsToAdd.forEach(m => scene.add(m));
+
+    // 5. KODLA ÜRETİLEN PASTEL DOKUMA HALILAR (Z-fighting olmadan zemin üstünde)
+    function createPastelRugTexture(baseHex, stripeA, stripeB) {
+        const c = document.createElement('canvas');
+        c.width = 256;
+        c.height = 256;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = baseHex;
+        ctx.fillRect(0, 0, 256, 256);
+
+        ctx.fillStyle = stripeA;
+        ctx.fillRect(14, 14, 228, 228);
+        ctx.fillStyle = baseHex;
+        ctx.fillRect(28, 28, 200, 200);
+
+        ctx.fillStyle = stripeB;
+        for (let y = 44; y < 212; y += 28) {
+            ctx.fillRect(36, y, 184, 10);
+        }
+        const tex = new THREE.CanvasTexture(c);
+        if ('colorSpace' in tex && THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+        return tex;
+    }
+
+    function addPastelRug(x, z, w, d, baseHex, stripeA, stripeB) {
+        const geo = new THREE.PlaneGeometry(w, d);
+        const mat = new THREE.MeshStandardMaterial({
+            map: createPastelRugTexture(baseHex, stripeA, stripeB),
+            roughness: 0.92,
+            metalness: 0.0,
+            polygonOffset: true,
+            polygonOffsetFactor: -1
+        });
+        const rug = new THREE.Mesh(geo, mat);
+        rug.rotation.x = -Math.PI / 2;
+        rug.position.set(x, 0.018, z);
+        scene.add(rug);
+    }
+
+    function findRoomCenter(keyword, fallbackX, fallbackZ) {
+        if (typeof ROOMS !== 'undefined' && Array.isArray(ROOMS)) {
+            const r = ROOMS.find(rm => String(rm.name || '').toUpperCase().includes(keyword));
+            if (r) {
+                if (typeof r.minX === 'number' && typeof r.maxX === 'number') {
+                    return { x: (r.minX + r.maxX) / 2, z: (r.minZ + r.maxZ) / 2 };
+                }
+                if (typeof r.x1 === 'number' && typeof r.x2 === 'number') {
+                    return { x: (r.x1 + r.x2) / 2, z: (r.z1 + r.z2) / 2 };
+                }
+                if (typeof r.x === 'number' && typeof r.z === 'number') {
+                    return { x: r.x, z: r.z };
+                }
+            }
+        }
+        return { x: fallbackX, z: fallbackZ };
+    }
+
+    const salonC = findRoomCenter('SALON', 0.0, 3.2);
+    const yatakC = findRoomCenter('YATAK', -14.0, -11.0);
+    const oyunC = findRoomCenter('OYUN', -14.5, 5.0);
+    addPastelRug(salonC.x, salonC.z, 5.4, 3.8, '#ffe3cf', '#a8e6cf', '#ffd3b6');
+    addPastelRug(yatakC.x, yatakC.z, 3.8, 2.8, '#ffd6e8', '#fff1f7', '#cdb4db');
+    addPastelRug(oyunC.x, oyunC.z, 3.6, 2.6, '#d9d4ff', '#a0c4ff', '#bdb2ff');
+
+    // 6. EŞYALARIN ALTINA SIFIR MALİYETLİ YUMUŞAK TEMAS GÖLGESİ (Mobilde 3D derinlik hissi)
+    function createSoftShadowTexture() {
+        const c = document.createElement('canvas');
+        c.width = 64;
+        c.height = 64;
+        const ctx = c.getContext('2d');
+        const g = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+        g.addColorStop(0, 'rgba(36, 26, 58, 0.30)');
+        g.addColorStop(0.65, 'rgba(36, 26, 58, 0.12)');
+        g.addColorStop(1, 'rgba(36, 26, 58, 0.0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 64, 64);
+        return new THREE.CanvasTexture(c);
+    }
+
+    if (typeof worldItems !== 'undefined' && Array.isArray(worldItems)) {
+        const shadowMat = new THREE.MeshBasicMaterial({
+            map: createSoftShadowTexture(),
+            transparent: true,
+            depthWrite: false
+        });
+        const unitCircle = new THREE.CircleGeometry(1, 18);
+
+        worldItems.forEach(it => {
+            if (!it || !it.group || it._contactShadow) return;
+            tmpBox.setFromObject(it.group);
+            tmpBox.getSize(tmpSize);
+            const r = Math.max(0.45, Math.min(1.85, Math.max(tmpSize.x, tmpSize.z) * 0.62));
+            const sh = new THREE.Mesh(unitCircle, shadowMat);
+            sh.rotation.x = -Math.PI / 2;
+            sh.scale.set(r, r, 1);
+            sh.position.set(0, 0.015, 0);
+            it.group.add(sh);
+            it._contactShadow = sh;
+        });
+    }
+
+    // 7. EVİN ETRAFINDA SÜZÜLEN POFUDUK 3D PASTEL BULUTLAR
+    const clouds = [];
+    const cloudMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.88,
+        metalness: 0.0
+    });
+    const puffGeo = new THREE.SphereGeometry(1, 12, 10);
+
+    function createFluffyCloud(x, y, z, scale) {
+        const g = new THREE.Group();
+        const puffs = [
+            [0, 0, 0, 1.45],
+            [-1.25, -0.18, 0.15, 1.05],
+            [1.3, -0.15, -0.1, 1.1],
+            [0.45, 0.45, 0.2, 0.95],
+            [-0.55, 0.35, -0.15, 0.88]
+        ];
+        puffs.forEach(([px, py, pz, pr]) => {
+            const m = new THREE.Mesh(puffGeo, cloudMat);
+            m.position.set(px, py, pz);
+            m.scale.set(pr, pr * 0.82, pr);
+            g.add(m);
+        });
+        g.position.set(x, y, z);
+        g.scale.setScalar(scale);
+        scene.add(g);
+        clouds.push({ group: g, baseX: x, baseY: y, phase: Math.random() * Math.PI * 2, speed: 0.004 + Math.random() * 0.004 });
+    }
+
+    const cloudSpots = [
+        [-28, 3.5, -22, 1.6], [26, 4.2, -20, 1.8], [-32, 1.5, 4, 1.5],
+        [30, 2.2, 6, 1.7], [-22, -1.0, 24, 1.4], [24, 0.5, 25, 1.5],
+        [0, 5.5, -29, 2.0], [-14, 4.0, -28, 1.3], [15, 3.0, -27, 1.35]
+    ];
+    cloudSpots.forEach(([x, y, z, s]) => createFluffyCloud(x, y, z, s));
+
+    // 8. HAFİF BULUT HAREKETİ, TEMAS GÖLGESİ VE ŞALTER KARARTMA UYUMU
+    let themeTick = 0;
+    function updatePastelAtmosphere() {
+        requestAnimationFrame(updatePastelAtmosphere);
+        themeTick++;
+        if (themeTick % 2 !== 0) return;
+
+        const t = themeTick * 0.012;
+        clouds.forEach(c => {
+            c.group.position.x = c.baseX + Math.sin(t * 0.35 + c.phase) * 2.4;
+            c.group.position.y = c.baseY + Math.cos(t * 0.5 + c.phase) * 0.45;
+        });
+
+        // Elektrik sabotajında (blackoutTimer > 0) gökyüzünü ve dolgu ışıklarını karart
+        const isBlackout = (typeof blackoutTimer !== 'undefined' && blackoutTimer > 0);
+        const targetSky = isBlackout ? NIGHT_SKY_COLOR : DAY_SKY_COLOR;
+        const targetFog = isBlackout ? NIGHT_FOG_COLOR : DAY_FOG_COLOR;
+        scene.background.lerp(targetSky, 0.12);
+        if (scene.fog) scene.fog.color.lerp(targetFog, 0.12);
+        pastelRimLight.intensity = isBlackout ? 0.03 : 0.34;
+        pastelWarmBounce.intensity = isBlackout ? 0.02 : 0.22;
+
+        // Havadaki/fırlatılan eşyaların taban gölgesini gizle
+        if (typeof worldItems !== 'undefined') {
+            for (let i = 0; i < worldItems.length; i++) {
+                const it = worldItems[i];
+                if (it && it._contactShadow) {
+                    it._contactShadow.visible = it.group.position.y < 0.15;
+                }
+            }
+        }
+    }
+    updatePastelAtmosphere();
+})();
