@@ -1,5 +1,5 @@
 // ============================================================================
-// MODÜL 4: ÇOK OYUNCULU SENKRONİZASYON, MULTI-TOUCH KONTROLLER, BOT AI & MOBİL
+// MODÜL 4: ÇOK OYUNCULU SENKRONİZASYON, ZORLU GÖREV KANCALARI, MULTI-TOUCH & MOBİL
 // ============================================================================
 
 // Render.com'a yüklediğinde veya APK derlerken sunucu adresini buraya yaz:
@@ -20,7 +20,7 @@ window.aktifMacVerisi = null;
 
 let lobiSunucuVerisi = {
     oyunModu: "hybrid",
-    sure: 120,
+    sure: 180,
     botDoldur: true,
     kisiSayisi: 8
 };
@@ -31,12 +31,16 @@ function setHeldText(msg) {
     if (el) el.innerText = msg;
 }
 function ensureMyStats() {
-    if (!window.myStats) window.myStats = { throws: 0, sabotages: 0, drinks: 0, knockouts: 0, terraceThrows: 0, timesThrownOut: 0, slips: 0 };
+    if (!window.myStats) {
+        window.myStats = { throws: 0, itemHits: 0, sabotages: 0, drinks: 0, knockouts: 0, terraceThrows: 0, furnitureThrows: 0, barricades: 0, timesThrownOut: 0, slips: 0 };
+    }
     return window.myStats;
 }
 function ensureBotStats(bot) {
     if (!bot) return null;
-    if (!bot.stats) bot.stats = { throws: 0, sabotages: 0, drinks: 0, knockouts: 0, terraceThrows: 0, timesThrownOut: 0, slips: 0 };
+    if (!bot.stats) {
+        bot.stats = { throws: 0, itemHits: 0, sabotages: 0, drinks: 0, knockouts: 0, terraceThrows: 0, furnitureThrows: 0, barricades: 0, timesThrownOut: 0, slips: 0 };
+    }
     return bot.stats;
 }
 function getChaosRule(key, fallback) {
@@ -75,7 +79,7 @@ function isPlayerIncapacitated() {
             <div style="font-size:28px; font-weight:900; color:#ff5a5f; margin-bottom:6px;">💥 TERASTAN AŞAĞI ATILDIN!</div>
             <div id="respawn-attacker-text" style="font-size:15px; color:#e2e8f0; margin-bottom:10px;">Rakip seni aşağı uçurdu!</div>
             <div style="background:rgba(255,90,95,0.16); border:1px solid #ff5a5f; border-radius:10px; padding:8px 12px; font-size:13px; color:#ffb703; font-weight:bold; margin-bottom:14px;">
-                ⚠️ CEZA: Görevin 0/3 sıfırlandı & -50 Kaos Puanı!
+                ⚠️ CEZA: Aktif ilerlemen sıfırlandı & -50 Kaos Puanı!
             </div>
             <div id="respawn-timer-num" style="font-size:44px; font-weight:900; color:#80ed99; line-height:1;">10</div>
             <div style="font-size:12px; color:#94a3b8; margin-top:4px; font-weight:bold;">saniye sonra koruma kalkanıyla eve döneceksin...</div>
@@ -293,8 +297,9 @@ socket.on('lobiGuncellendi', (veri) => {
     window.benHostMuyum = benHostMuyum;
 
     if (veri.ayarlar) {
-        lobiSunucuVerisi.oyunModu = veri.ayarlar.oyunModu || "hybrid";
-        lobiSunucuVerisi.sure = parseInt(veri.ayarlar.sure, 10) || 120;
+        const rawMode = veri.ayarlar.oyunModu || "hybrid";
+        lobiSunucuVerisi.oyunModu = (rawMode === 'risk' || rawMode === 'team') ? rawMode : "hybrid";
+        lobiSunucuVerisi.sure = parseInt(veri.ayarlar.sure, 10) || 180;
         lobiSunucuVerisi.botDoldur = veri.ayarlar.botDoldur !== undefined ? Boolean(veri.ayarlar.botDoldur) : true;
         lobiSunucuVerisi.kisiSayisi = parseInt(veri.ayarlar.kisiSayisi, 10) || 8;
     }
@@ -406,6 +411,7 @@ socket.on('oyuncuGuncellendi', (v) => {
     }
     if (!rp) return;
 
+    const prevRespawn = rp.respawnTimer || 0;
     rp.targetX = v.x; rp.targetY = v.y; rp.targetZ = v.z; rp.targetRotY = v.rotY;
     rp.hp = v.hp;
     rp.knockedTimer = v.knockedTimer || 0;
@@ -416,6 +422,11 @@ socket.on('oyuncuGuncellendi', (v) => {
     rp.missionTitle = v.missionTitle || rp.missionTitle;
     rp.completedMission = Boolean(v.completedMission);
     if (v.stats) rp.stats = v.stats;
+
+    // Gerçek oyuncu terastan atıldığında Gizli Bodyguard B Planı tetiklemesi
+    if (prevRespawn <= 0 && rp.respawnTimer > 0 && typeof window.onTargetThrownOffTerraceHook === 'function') {
+        window.onTargetThrownOffTerraceHook(rp.charKey || rp.id, rp.name, 'Rakip');
+    }
 
     rp.actor.walkIntensity = v.walkInt || 0;
     rp.actor.armRaiseRatio = v.armRaise || 0;
@@ -438,6 +449,7 @@ socket.on('botlarGuncellendi', (liste) => {
     liste.forEach(bd => {
         const bot = npcBots.find(b => b.key === bd.key);
         if (!bot) return;
+        const prevRespawn = bot.respawnTimer || 0;
         bot.targetX = bd.x; bot.targetY = bd.y; bot.targetZ = bd.z; bot.targetRotY = bd.rotY;
         bot.hp = bd.hp;
         bot.knockedTimer = bd.knocked || 0;
@@ -447,6 +459,11 @@ socket.on('botlarGuncellendi', (liste) => {
         bot.missionTitle = bd.mTitle || bot.missionTitle;
         if (bd.stats) bot.stats = bd.stats;
         bot.heldItem = bd.heldId ? worldItems.find(it => it.id === bd.heldId) || null : null;
+
+        if (prevRespawn <= 0 && bot.respawnTimer > 0 && typeof window.onTargetThrownOffTerraceHook === 'function') {
+            window.onTargetThrownOffTerraceHook(bot.key, bot.name, 'Rakip');
+        }
+
         if (bot.actor.shieldMesh) bot.actor.shieldMesh.visible = Boolean(bd.shield);
         if (bot.actor.dizzyStars) bot.actor.dizzyStars.visible = bot.knockedTimer > 0;
         bot.actor.rootGroup.visible = bot.respawnTimer <= 0;
@@ -500,12 +517,12 @@ socket.on('oyuncuTasindi', (v) => {
     } else if (v.action === 'ko_credit') {
         ensureMyStats().knockouts++;
         if (typeof window.addChaosPoints === 'function') window.addChaosPoints(getChaosRule('KNOCKOUT', 50), 'PLAYER', `${v.victimName || 'Rakip'} Bayıltıldı!`);
-        if (typeof window.registerComboAction === 'function') window.registerComboAction('KNOCKOUT', 1);
+        if (typeof window.registerComboAction === 'function') window.registerComboAction('KNOCKOUT', 1, { targetKey: v.victimKey, targetName: v.victimName });
     } else if (v.action === 'terrace_credit') {
         if (typeof myThrowOutCount !== 'undefined') myThrowOutCount++;
         ensureMyStats().terraceThrows++;
         if (typeof window.addChaosPoints === 'function') window.addChaosPoints(getChaosRule('TERRACE_THROW', 150), 'PLAYER', `${v.victimName || 'Rakip'} Terastan Atıldı!`);
-        if (typeof window.registerComboAction === 'function') window.registerComboAction('TERRACE_THROW', 1);
+        if (typeof window.registerComboAction === 'function') window.registerComboAction('TERRACE_THROW', 1, { targetKey: v.victimKey, targetName: v.victimName });
     }
 });
 
@@ -578,8 +595,6 @@ function callAction(fnName) {
     if (typeof window[fnName] === 'function') window[fnName]();
 }
 
-// Aksiyon butonlarını click yerine anında çalışan pointerdown'a bağla
-// Böylece sol parmak joystick'i sürüklerken sağ parmak eşzamanlı vurabilir/alabilir/fırlatabilir
 function bindInstantActionButton(elId, fn) {
     const el = document.getElementById(elId);
     if (!el) return;
@@ -600,6 +615,7 @@ bindInstantActionButton('btn-birak', () => callAction('handleYereDizBirak'));
 bindInstantActionButton('btn-vur', () => {
     if (isPlayerIncapacitated()) return;
     window._lastPlayerAttackTime = Date.now();
+    if (typeof window.onPlayerPunchedMissionHook === 'function') window.onPlayerPunchedMissionHook();
     callAction('handleVur');
 });
 bindInstantActionButton('btn-super', () => {
@@ -608,7 +624,6 @@ bindInstantActionButton('btn-super', () => {
     callAction('handleMySuperPower');
 });
 
-// Koşma butonu kendi pointerId'sini takip eder (joystick'i etkilemez)
 let runPointerId = null;
 const runBtn = document.getElementById('btn-kos');
 if (runBtn) {
@@ -637,7 +652,6 @@ function lerpAngle(current, target, t) {
     return current + diff * t;
 }
 
-// Klavye kontrolleri (e.code destekli + e.repeat korumalı)
 const keys = {};
 window.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
@@ -648,7 +662,11 @@ window.addEventListener('keydown', (e) => {
     if (k === 'e' || e.code === 'KeyE' || e.code === 'Space') callAction('handleTutFirlat');
     else if (k === 'g' || e.code === 'KeyG') callAction('handleYereDizBirak');
     else if (k === 'q' || e.code === 'KeyQ') callAction('triggerSabotage');
-    else if (k === 'f' || e.code === 'KeyF') { window._lastPlayerAttackTime = Date.now(); callAction('handleVur'); }
+    else if (k === 'f' || e.code === 'KeyF') {
+        window._lastPlayerAttackTime = Date.now();
+        if (typeof window.onPlayerPunchedMissionHook === 'function') window.onPlayerPunchedMissionHook();
+        callAction('handleVur');
+    }
     else if (k === 'r' || e.code === 'KeyR') { window._lastPlayerAttackTime = Date.now(); callAction('handleMySuperPower'); }
 });
 window.addEventListener('keyup', (e) => {
@@ -656,7 +674,6 @@ window.addEventListener('keyup', (e) => {
     if (e.key === 'Shift') isRunning = false;
 });
 
-// Çoklu dokunma izole Joystick (Sadece kendi pointerId'sini dinler!)
 const joyZone = document.getElementById('joystick-zone');
 const joyKnob = document.getElementById('joystick-knob');
 let joyVec = { x: 0, z: 0 }, joyActive = false, joyPointerId = null;
@@ -704,29 +721,33 @@ function updateJoystick(e) {
 }
 
 // ============================================================================
-// BOT YAPAY ZEKASI (SADECE EV SAHİBİ / HOST TARAFINDAN ÇALIŞTIRILIR)
+// BOT YAPAY ZEKASI (ZORLAŞTIRILMIŞ GÖREVLER + MAÇI ERKEN BİTİRMEME KURALI)
 // ============================================================================
 
 const BOT_COMBO_POOL = [
-    { title: '💥 Ağır Yıkım', stages: [{ type: 'THROW_ITEM', target: 3, progress: 0 }, { type: 'SABOTAGE', target: 1, progress: 0 }, { type: 'TERRACE_THROW', target: 1, progress: 0 }] },
-    { title: '🍵 Çay Baronu', stages: [{ type: 'DRINK_TEA', target: 2, progress: 0 }, { type: 'KNOCKOUT', target: 2, progress: 0 }, { type: 'TERRACE_THROW', target: 1, progress: 0 }] },
-    { title: '🕵️‍♂️ Kaos Ajanı', stages: [{ type: 'SABOTAGE', target: 1, progress: 0 }, { type: 'THROW_ITEM', target: 3, progress: 0 }, { type: 'TERRACE_THROW', target: 1, progress: 0 }] },
-    { title: '🥊 Ağır Abi', stages: [{ type: 'KNOCKOUT', target: 2, progress: 0 }, { type: 'DRINK_TEA', target: 2, progress: 0 }, { type: 'TERRACE_THROW', target: 1, progress: 0 }] }
+    { title: '💥 Ağır Yıkım', stages: [{ type: 'THROW_ITEM', target: 5, progress: 0 }, { type: 'SABOTAGE', target: 2, progress: 0 }, { type: 'TERRACE_THROW', target: 2, progress: 0 }] },
+    { title: '🍵 Çay Baronu', stages: [{ type: 'DRINK_TEA', target: 3, progress: 0 }, { type: 'KNOCKOUT', target: 3, progress: 0 }, { type: 'TERRACE_THROW', target: 2, progress: 0 }] },
+    { title: '🕵️‍♂️ Kaos Ajanı', stages: [{ type: 'SABOTAGE', target: 2, progress: 0 }, { type: 'THROW_ITEM', target: 5, progress: 0 }, { type: 'TERRACE_THROW', target: 2, progress: 0 }] },
+    { title: '🥊 Ağır Abi', stages: [{ type: 'KNOCKOUT', target: 3, progress: 0 }, { type: 'DRINK_TEA', target: 3, progress: 0 }, { type: 'TERRACE_THROW', target: 2, progress: 0 }] }
 ];
+
+function assignFreshBotMission(bot, idx = 0) {
+    const template = BOT_COMBO_POOL[(idx + Math.floor(Math.random() * BOT_COMBO_POOL.length)) % BOT_COMBO_POOL.length];
+    bot.p5Mission = JSON.parse(JSON.stringify(template));
+    bot.p5Mission.currentStage = 0;
+    bot.p5AlarmTriggered = false;
+    bot.alerted80 = true;
+    bot.missionTitle = `${bot.p5Mission.title} [1/3]`;
+    bot.missionProgress = 0;
+}
 
 function initAllBotsPhase5AI() {
     if (typeof npcBots === 'undefined') return;
     npcBots.forEach((bot, idx) => {
-        const template = BOT_COMBO_POOL[(idx + Math.floor(Math.random() * BOT_COMBO_POOL.length)) % BOT_COMBO_POOL.length];
-        bot.p5Mission = JSON.parse(JSON.stringify(template));
-        bot.p5Mission.currentStage = 0;
-        bot.p5AlarmTriggered = false;
-        bot.alerted80 = true;
-        bot.missionTitle = `${bot.p5Mission.title} [1/3]`;
-        bot.missionProgress = 0;
+        assignFreshBotMission(bot, idx);
         bot.respawnTimer = 0;
         bot.timesThrownOut = 0;
-        bot.stats = { throws: 0, sabotages: 0, drinks: 0, knockouts: 0, terraceThrows: 0, timesThrownOut: 0, slips: 0 };
+        bot.stats = { throws: 0, itemHits: 0, sabotages: 0, drinks: 0, knockouts: 0, terraceThrows: 0, furnitureThrows: 0, barricades: 0, timesThrownOut: 0, slips: 0 };
         bot.carryingBot = null; bot.carryingPlayer = false; bot.carriedByBot = null;
         bot.sabotageChannelNode = null; bot.sabotageChannelTicks = 0;
         bot.thrownByBot = null; bot._wasKnocked = false;
@@ -786,13 +807,11 @@ function registerBotComboAction(bot, actionType, amount = 1) {
             if (typeof trigger80PercentAlarm === 'function') trigger80PercentAlarm(bot.name, bRoom, 'BOT', bot);
         }
 
+        // BOTLAR MAÇI ERKEN BİTİREMEZ: Sadece bonus Kaos Puanı alıp yeni göreve başlar!
         if (m.currentStage >= 3) {
             awardBotChaos(bot, getChaosRule('MISSION_COMPLETE', 300));
-            bot.missionTitle = `${m.title} [3/3 BİTTİ!]`;
-            bot.missionProgress = 100;
-            const rText = `🤖 ${bot.name}, "${m.title}" 3 aşamalı kombo görevini herkesten önce tamamlayarak maçı kazandı!`;
-            socket.emit('macBitti', { winnerName: bot.name, reasonText: rText });
-            if (typeof endRound === 'function') endRound(bot.name, rText);
+            setHeldText(`🤖 ${bot.name} 3/3 görevini tamamlayıp +300 Kaos Puanı kaptı! (Maç devam ediyor)`);
+            assignFreshBotMission(bot, Math.floor(Math.random() * BOT_COMBO_POOL.length));
             return;
         }
     }
@@ -818,12 +837,14 @@ function executeBotSabotageEffect(bot, targetNode) {
 }
 
 // ============================================================================
-// ANA OYUN DÖNGÜSÜ (ANIMATE + AĞ YAYINI)
+// ANA OYUN DÖNGÜSÜ (ANIMATE + ZORLU GÖREV KANCALARI + AĞ YAYINI)
 // ============================================================================
 
 const clock = new THREE.Clock();
 let prevHeldItem = null;
 let prevGameState = 'LOBBY';
+let prevMyHp = 100;
+let prevMyKnocked = false;
 let lastNetSendTime = 0;
 let lastBotSyncTime = 0;
 
@@ -841,6 +862,8 @@ function animate() {
 
     if (typeof gameState === 'undefined' || gameState !== 'PLAYING') {
         prevHeldItem = null;
+        prevMyHp = 100;
+        prevMyKnocked = false;
         prevGameState = typeof gameState !== 'undefined' ? gameState : 'LOBBY';
         const respOv = document.getElementById('player-respawn-overlay');
         if (respOv) respOv.style.display = 'none';
@@ -860,7 +883,28 @@ function animate() {
 
     if (prevGameState !== 'PLAYING') {
         initAllBotsPhase5AI();
+        prevMyHp = myHp;
+        prevMyKnocked = false;
         prevGameState = 'PLAYING';
+    }
+
+    // Hasar & Bayılma değişimlerini algılayıp zorlu görev kancalarına bildir
+    if (!window.isSpectatorMode) {
+        if (myHp < prevMyHp && typeof window.onPlayerDamagedMissionHook === 'function') {
+            window.onPlayerDamagedMissionHook();
+        }
+        prevMyHp = myHp;
+
+        const isKnockedNow = window.myKnockedTimer > 0;
+        if (isKnockedNow && !prevMyKnocked && typeof window.onPlayerKnockedOutMissionHook === 'function') {
+            window.onPlayerKnockedOutMissionHook();
+        }
+        prevMyKnocked = isKnockedNow;
+    }
+
+    // Sürekli çalışan görev mekanikleri (Oda Hakimiyeti, Kurye Turu, Risk Kartları)
+    if (typeof window.tickMissionMechanics === 'function') {
+        window.tickMissionMechanics(delta);
     }
 
     const currentRoom = getRoomInfoAt(meGroup.position.x, meGroup.position.z) || { name: 'DAR TERAS', isSlippery: false, floorType: 'tile' };
@@ -892,7 +936,18 @@ function animate() {
         }
     }
 
-    if (typeof reverseCtrlTimer !== 'undefined' && reverseCtrlTimer > 0) reverseCtrlTimer--;
+    if (typeof reverseCtrlTimer !== 'undefined' && reverseCtrlTimer > 0) {
+        reverseCtrlTimer--;
+        if (reverseCtrlTimer === 0) {
+            if (typeof healStations !== 'undefined') {
+                healStations.forEach(st => { st.isSabotaged = false; if (st.banner && st.cooldownTimer === 0) st.banner.updateBanner(true, 0, false); });
+            }
+            if (typeof sabotageNodes !== 'undefined') {
+                sabotageNodes.forEach(n => { if (n.id === 'socket') { n.isBroken = false; n.banner?.updateBanner(true, 0, false); } });
+            }
+            setHeldText(`🔧 Kombi düzeldi, kontroller normale döndü!`);
+        }
+    }
 
     if (typeof blackoutTimer !== 'undefined' && blackoutTimer > 0) {
         blackoutTimer--;
@@ -900,7 +955,7 @@ function animate() {
             hemiLight.intensity = 0.54; dirLight.intensity = 0.68;
             mySpotLight.intensity = 0.58; flashlight.intensity = 0.0;
             if (typeof sabotageNodes !== 'undefined') {
-                sabotageNodes.forEach(n => { if (n.id === 'breaker') n.isBroken = false; });
+                sabotageNodes.forEach(n => { if (n.id === 'breaker') { n.isBroken = false; n.banner?.updateBanner(true, 0, false); } });
             }
             setHeldText(`💡 Elektrikler Geldi!`);
         }
@@ -912,8 +967,10 @@ function animate() {
     }
 
     if (typeof sabotageNodes !== 'undefined') {
+        const curStg = activeMission?.stages?.[activeMission.currentStage];
+        const needsSabotage = curStg && (curStg.type === 'SABOTAGE' || curStg.type === 'DOUBLE_SABOTAGE' || curStg.requirements?.some(r => r.type === 'SABOTAGE'));
         sabotageNodes.forEach(node => {
-            const showArrow = !isPlayerIncapacitated() && (node.isBroken || (activeMission?.stages?.[activeMission.currentStage]?.type === 'SABOTAGE'));
+            const showArrow = !isPlayerIncapacitated() && (node.isBroken || needsSabotage);
             node.arrow.visible = !!showArrow;
             if (showArrow) {
                 const ang = Math.atan2(node.x - meGroup.position.x, node.z - meGroup.position.z);
@@ -944,9 +1001,9 @@ function animate() {
                 myActor.bodyPostureGroup.rotation.set(0, 0, 0);
                 if (myActor.modelHolder) myActor.modelHolder.position.set(0, 0, 0);
                 if (myActor.dizzyStars) myActor.dizzyStars.visible = false;
-                myHp = 100; myShieldTimer = 180;
+                myHp = 100; prevMyHp = 100; myShieldTimer = 180;
                 myActor.hud.redraw(100, "🛡️ GERİ DÖNDÜN!", myTeam);
-                setHeldText(`🔄 10 sn ceza bitti! Koruma kalkanıyla eve döndün (Görev: 0/3).`);
+                setHeldText(`🔄 10 sn ceza bitti! Koruma kalkanıyla eve döndün.`);
             }
         } else if (window.playerIsThrown) {
             window.playerThrowFrames++;
@@ -978,7 +1035,12 @@ function animate() {
                 if (attText) attText.innerText = `${attackerLabel} seni Dar Teras'tan aşağı uçurdu!`;
 
                 if (attackerRemoteId) {
-                    socket.emit('oyuncuTasi', { action: 'terrace_credit', hedefId: attackerRemoteId, victimName: myActor.displayName });
+                    socket.emit('oyuncuTasi', {
+                        action: 'terrace_credit',
+                        hedefId: attackerRemoteId,
+                        victimKey: selectedCharKey,
+                        victimName: myActor.displayName
+                    });
                 } else if (attackerBot && benHostMuyum) {
                     ensureBotStats(attackerBot).terraceThrows++;
                     awardBotChaos(attackerBot, getChaosRule('TERRACE_THROW', 150));
@@ -1020,7 +1082,7 @@ function animate() {
             }
 
             if (window.myKnockedTimer === 0) {
-                myHp = 55; myShieldTimer = 90;
+                myHp = 55; prevMyHp = 55; myShieldTimer = 90;
                 if (myActor.dizzyStars) myActor.dizzyStars.visible = false;
                 if (myActor.modelHolder) myActor.modelHolder.position.set(0, 0, 0);
                 myActor.bodyPostureGroup.rotation.set(0, 0, 0);
@@ -1234,16 +1296,18 @@ function animate() {
             if (!isPlayerIncapacitated()) {
                 const distMe = Math.hypot(meGroup.position.x - st.x, meGroup.position.z - st.z);
                 const m = window.activeMission || (typeof activeMission !== 'undefined' ? activeMission : null);
-                const isDrinkStageActive = m && m.isCombo && m.stages && m.stages[m.currentStage]?.type === 'DRINK_TEA';
+                const stgType = m?.stages?.[m.currentStage]?.type;
+                const isDrinkNeeded = (stgType === 'DRINK_TEA' || stgType === 'DRINK_UNIQUE' || m?.type === 'RISK_EMBARGO' || m?.type === 'RISK_SHADOW');
 
-                if (distMe < 2.25 && (myHp < 100 || st.speedBoost > 0 || isDrinkStageActive)) {
+                if (distMe < 2.25 && (myHp < 100 || st.speedBoost > 0 || isDrinkNeeded)) {
                     const bonus = selectedCharKey === 'madik_osman' ? 10 : 0;
                     myHp = Math.min(100, myHp + st.heal + bonus);
+                    prevMyHp = myHp;
                     if (st.speedBoost > 0) mySpeedBoostTimer = st.speedBoost;
                     myHealsUsedCount++;
                     ensureMyStats().drinks++;
                     if (typeof window.addChaosPoints === 'function') window.addChaosPoints(getChaosRule('DRINK_TEA', 20), 'PLAYER', `${st.title} İçildi!`);
-                    if (typeof window.registerComboAction === 'function') window.registerComboAction('DRINK_TEA', 1);
+                    if (typeof window.registerComboAction === 'function') window.registerComboAction('DRINK_TEA', 1, { stationType: st.type });
                     myActor.hud.redraw(myHp, `+${st.heal + bonus} HP ŞİFA!`, myTeam);
                     if (typeof spawnHealVisualEffect === 'function') spawnHealVisualEffect(meGroup.position.x, meGroup.position.z);
                     st.cooldownTimer = st.maxCooldown; st.isSabotaged = false;
@@ -1298,7 +1362,7 @@ function animate() {
         }
     }
 
-    // OYUNCU EŞYA FIRLATMA ALGILAMA
+    // OYUNCU EŞYA FIRLATMA / BARİKAT / BAŞKA ODAYA DİZME ALGILAMA
     if (typeof heldItem !== 'undefined') {
         if (prevHeldItem && heldItem === null) {
             const isActuallyThrown = prevHeldItem.isThrown || Math.hypot(prevHeldItem.vx || 0, prevHeldItem.vz || 0) > 0.05;
@@ -1308,6 +1372,28 @@ function animate() {
                 ensureMyStats().throws++;
                 if (typeof window.addChaosPoints === 'function') window.addChaosPoints(getChaosRule('THROW_ITEM', 15), 'PLAYER', 'Eşya Fırlatıldı');
                 if (typeof window.registerComboAction === 'function') window.registerComboAction('THROW_ITEM', 1);
+            } else if (!isActuallyThrown) {
+                const pos = prevHeldItem.group.position;
+                if (prevHeldItem.isBarricade) {
+                    let doorKey = `${Math.round(pos.x / 2)}_${Math.round(pos.z / 2)}`;
+                    if (typeof doors !== 'undefined') {
+                        let bestD = 4.0, bestIdx = -1;
+                        doors.forEach((d, idx) => {
+                            const dist = Math.hypot(pos.x - d.centerX, pos.z - d.centerZ);
+                            if (dist < bestD) { bestD = dist; bestIdx = idx; }
+                        });
+                        if (bestIdx >= 0) doorKey = `door_${bestIdx}`;
+                    }
+                    ensureMyStats().barricades++;
+                    if (typeof window.addChaosPoints === 'function') window.addChaosPoints(getChaosRule('BARRICADE', 25), 'PLAYER', 'Kapı Barikatı Kuruldu!');
+                    if (typeof window.registerComboAction === 'function') window.registerComboAction('BARRICADE_DOOR', 1, { doorKey });
+                }
+
+                const origRoom = getRoomInfoAt(prevHeldItem.origX, prevHeldItem.origZ)?.name || '';
+                const nowRoom = getRoomInfoAt(pos.x, pos.z)?.name || '';
+                if (nowRoom && origRoom && nowRoom !== origRoom && typeof window.registerComboAction === 'function') {
+                    window.registerComboAction('PLACE_ITEM_OTHER_ROOM', 1, { roomName: nowRoom, itemName: prevHeldItem.name });
+                }
             }
         }
         prevHeldItem = heldItem;
@@ -1340,14 +1426,35 @@ function animate() {
         if (typeof window.animateActorVertices === 'function') window.animateActorVertices(carriedBot.actor, now);
     }
 
-    // FIRLATILAN EŞYALAR FİZİK VE HASAR
+    // FIRLATILAN EŞYALAR FİZİK, İSABET VE TERASTAN MOBİLYA ATMA
     if (typeof worldItems !== 'undefined') {
         worldItems.forEach(item => {
             if (!item.isThrown) return;
             const nx = item.group.position.x + item.vx, nz = item.group.position.z + item.vz;
-            if (canMoveTo(nx, nz, false, true)) { item.group.position.x = nx; item.group.position.z = nz; }
+            const overTerraceEdge = nz > 13.5 && nx >= -3.5 && nx <= 8.5;
+            if (overTerraceEdge || canMoveTo(nx, nz, false, true)) { item.group.position.x = nx; item.group.position.z = nz; }
             else { item.vx *= -0.45; item.vz *= -0.45; }
             item.group.position.y += item.vy; item.vy -= 0.016; item.group.rotation.x += 0.14;
+
+            // Terastan aşağı düşen mobilya kontrolü
+            if (item.group.position.z > 15.8 || item.group.position.y < -1.0) {
+                if (item.thrownBy === 'PLAYER' && item.weight === 'heavy') {
+                    ensureMyStats().furnitureThrows++;
+                    if (typeof window.addChaosPoints === 'function') {
+                        window.addChaosPoints(getChaosRule('TERRACE_FURNITURE', 90), 'PLAYER', `${item.name} Terastan Uçuruldu!`);
+                    }
+                    if (typeof window.registerComboAction === 'function') {
+                        window.registerComboAction('TERRACE_FURNITURE', 1, { itemName: item.name });
+                    }
+                    setHeldText(`🚛 ${item.name} DAR TERASTAN AŞAĞI UÇURULDU!`);
+                }
+                // Eşya haritadan kaybolmasın diye orijinal yerine geri dönsün
+                item.group.position.set(item.origX, 0, item.origZ);
+                item.group.rotation.set(0, 0, 0);
+                item.vx = 0; item.vy = 0; item.vz = 0;
+                item.isThrown = false; item._throwCounted = false; item.thrownBy = null; item._hitRemoteIds = null;
+                return;
+            }
 
             const dmg = item.weight === 'heavy' ? 40 : (item.weight === 'medium' ? 30 : 20);
             const spd = Math.hypot(item.vx, item.vz) || 1;
@@ -1370,6 +1477,9 @@ function animate() {
                         if (!item._hitRemoteIds) item._hitRemoteIds = {};
                         item._hitRemoteIds[rp.id] = true;
                         playSoundEffect('hit');
+                        ensureMyStats().itemHits++;
+                        if (typeof window.addChaosPoints === 'function') window.addChaosPoints(getChaosRule('ITEM_HIT', 25), 'PLAYER', `${rp.name} İsabet!`);
+                        if (typeof window.registerComboAction === 'function') window.registerComboAction('ITEM_HIT', 1, { itemName: item.name });
                         socket.emit('oyuncuHasar', {
                             hedefId: rp.id, dmg: Math.round(dmg * 0.75),
                             dirX: item.vx / spd, dirZ: item.vz / spd,
@@ -1385,8 +1495,14 @@ function animate() {
                     if (bot.respawnTimer > 0 || bot === carriedBot || bot.carriedByBot || bot === item.thrownBy) return;
                     const dist = Math.hypot(bot.actor.rootGroup.position.x - item.group.position.x, bot.actor.rootGroup.position.z - item.group.position.z);
                     if (dist < 1.35 && bot.knockedTimer <= 0 && bot.hitCooldown <= 0) {
-                        if (item.thrownBy === 'PLAYER') bot._lastHitByPlayer = Date.now();
-                        else if (item.thrownBy && item.thrownBy !== 'REMOTE') { bot._lastHitByBot = item.thrownBy; bot._lastHitByBotTime = Date.now(); }
+                        if (item.thrownBy === 'PLAYER') {
+                            bot._lastHitByPlayer = Date.now();
+                            ensureMyStats().itemHits++;
+                            if (typeof window.addChaosPoints === 'function') window.addChaosPoints(getChaosRule('ITEM_HIT', 25), 'PLAYER', `${bot.name} İsabet!`);
+                            if (typeof window.registerComboAction === 'function') window.registerComboAction('ITEM_HIT', 1, { itemName: item.name });
+                        } else if (item.thrownBy && item.thrownBy !== 'REMOTE') {
+                            bot._lastHitByBot = item.thrownBy; bot._lastHitByBotTime = Date.now();
+                        }
                         if (benHostMuyum || item.thrownBy === 'PLAYER') {
                             damageBot(bot, dmg, item.vx / spd, item.vz / spd, item.name, throwerTeam);
                         }
@@ -1395,7 +1511,7 @@ function animate() {
                 });
             }
 
-            if (item.group.position.y <= 0) {
+            if (item.group.position.y <= 0 && item.group.position.z <= 15.8) {
                 item.group.position.y = 0; item.group.rotation.x = 0;
                 const itemRoom = getRoomInfoAt(item.group.position.x, item.group.position.z) || { isSlippery: false };
                 const slideKeep = itemRoom.isSlippery ? 0.78 : 0.48;
@@ -1489,17 +1605,23 @@ function animate() {
                         bGroup.visible = false; bGroup.position.set(0, -20, 0);
                         resetBotMissionToZero(bot);
 
+                        if (typeof window.onTargetThrownOffTerraceHook === 'function') {
+                            window.onTargetThrownOffTerraceHook(bot.key, bot.name, attackerBot ? attackerBot.name : myActor.displayName);
+                        }
+
                         if (attackerBot) {
                             ensureBotStats(attackerBot).terraceThrows++;
                             awardBotChaos(attackerBot, getChaosRule('TERRACE_THROW', 150));
                             registerBotComboAction(attackerBot, 'TERRACE_THROW', 1);
-                            setHeldText(`😱 ${attackerBot.name}, ${bot.name} karakterini TERASTAN ATTI! (10 sn ceza & 0/3 sıfırlandı!)`);
+                            setHeldText(`😱 ${attackerBot.name}, ${bot.name} karakterini TERASTAN ATTI! (10 sn ceza)`);
                         } else {
                             if (typeof myThrowOutCount !== 'undefined') myThrowOutCount++;
                             ensureMyStats().terraceThrows++;
                             if (typeof window.addChaosPoints === 'function') window.addChaosPoints(getChaosRule('TERRACE_THROW', 150), 'PLAYER', `${bot.name} Terastan Atıldı!`);
-                            setHeldText(`🏆 ${bot.name} DAR TERASTAN AŞAĞI ATILDI! (10 sn ceza & 0/3 sıfırlandı!)`);
-                            if (typeof window.registerComboAction === 'function') window.registerComboAction('TERRACE_THROW', 1);
+                            setHeldText(`🏆 ${bot.name} DAR TERASTAN AŞAĞI ATILDI! (10 sn ceza)`);
+                            if (typeof window.registerComboAction === 'function') {
+                                window.registerComboAction('TERRACE_THROW', 1, { targetKey: bot.key, targetName: bot.name });
+                            }
                         }
                         return;
                     }
@@ -1525,11 +1647,11 @@ function animate() {
                     const hitByMyAttack = (Date.now() - (window._lastPlayerAttackTime || 0)) < 1800 && distMeBot < 6.5;
 
                     if (bot._lastHitByRemoteId && (Date.now() - (bot._lastHitByRemoteTime || 0)) < 2500) {
-                        socket.emit('oyuncuTasi', { action: 'ko_credit', hedefId: bot._lastHitByRemoteId, victimName: bot.name });
+                        socket.emit('oyuncuTasi', { action: 'ko_credit', hedefId: bot._lastHitByRemoteId, victimKey: bot.key, victimName: bot.name });
                     } else if (hitByMyItem || hitByMyAttack) {
                         ensureMyStats().knockouts++;
                         if (typeof window.addChaosPoints === 'function') window.addChaosPoints(getChaosRule('KNOCKOUT', 50), 'PLAYER', `${bot.name} Bayıltıldı!`);
-                        if (typeof window.registerComboAction === 'function') window.registerComboAction('KNOCKOUT', 1);
+                        if (typeof window.registerComboAction === 'function') window.registerComboAction('KNOCKOUT', 1, { targetKey: bot.key, targetName: bot.name });
                     } else if (bot._lastHitByBot && (Date.now() - (bot._lastHitByBotTime || 0)) < 2500) {
                         ensureBotStats(bot._lastHitByBot).knockouts++;
                         awardBotChaos(bot._lastHitByBot, getChaosRule('KNOCKOUT', 50));
@@ -1742,7 +1864,7 @@ function animate() {
 
                 let enemyX = null, enemyZ = null, enemyRoom = null, enemyObj = null, enemyRemote = null, isEnemyPlayer = false;
                 if (!hasTarget) {
-                    let minEnemyDist = 13.0;
+                    let minEnemyDist = 14.0;
                     if (!isPlayerIncapacitated() && !areTeammates(bot.team, myTeam)) {
                         const dMe = Math.hypot(meGroup.position.x - bGroup.position.x, meGroup.position.z - bGroup.position.z);
                         if (dMe < minEnemyDist) { minEnemyDist = dMe; enemyX = meGroup.position.x; enemyZ = meGroup.position.z; enemyRoom = currentRoom.name; isEnemyPlayer = true; }
@@ -1889,7 +2011,13 @@ function animate() {
         lastNetSendTime = msNow;
         const mTitle = currentMode === 'team'
             ? (myTeam === 'BLUE' ? '🔵 Mavi Takım' : '🔴 Kırmızı Takım')
-            : `${activeMission?.title || 'Görev'} (${Math.min(3, activeMission?.currentStage || 0)}/3)`;
+            : (currentMode === 'risk'
+                ? `${activeMission?.title || 'Risk Kartı'} (%${activeMission?.pct || 0})`
+                : `${activeMission?.title || 'Görev'} (${Math.min(3, activeMission?.currentStage || 0)}/3)`);
+
+        const completedNow = currentMode === 'hybrid'
+            ? (activeMission?.currentStage || 0) >= 3
+            : (currentMode === 'risk' && (activeMission?.pct || 0) >= 100);
 
         socket.emit('oyuncuDurum', {
             charKey: selectedCharKey, team: myTeam,
@@ -1900,7 +2028,7 @@ function animate() {
             respawnTimer: window.playerRespawnTimer, isThrown: window.playerIsThrown,
             heldItemId: heldItem ? heldItem.id : null,
             chaosScore: myChaosScore, missionTitle: mTitle,
-            completedMission: currentMode !== 'team' && (activeMission?.currentStage || 0) >= 3,
+            completedMission: completedNow,
             stats: ensureMyStats()
         });
     }
@@ -2077,7 +2205,6 @@ window.addEventListener('resize', () => {
 
     if (!isMobile) return;
 
-    // 1. iOS SAFARI VIEWPORT VE TAM EKRAN WEB UYGULAMASI META ETİKETLERİ
     function upsertMeta(name, content) {
         let meta = document.querySelector(`meta[name="${name}"]`);
         if (!meta) {
@@ -2091,7 +2218,6 @@ window.addEventListener('resize', () => {
     upsertMeta('apple-mobile-web-app-capable', 'yes');
     upsertMeta('apple-mobile-web-app-status-bar-style', 'black-translucent');
 
-    // 2. GERÇEK GÖRÜNÜR EKRAN BOYUTU (iPhone Safari visualViewport düzeltmesi)
     function getRealViewport() {
         const vv = window.visualViewport;
         const w = Math.round(vv ? vv.width : window.innerWidth);
@@ -2099,7 +2225,6 @@ window.addEventListener('resize', () => {
         return { w: Math.max(1, w), h: Math.max(1, h) };
     }
 
-    // 3. MOBİL PERFORMANS OPTİMİZASYONU
     try {
         const { w, h } = getRealViewport();
         if (typeof renderer !== 'undefined' && renderer) {
@@ -2132,7 +2257,6 @@ window.addEventListener('resize', () => {
         }
     } catch (e) { }
 
-    // 4. iOS & ANDROID TAM EKRAN CANVAS VE GÜVENLİ ALAN (ÇENTİK) CSS'İ
     if (!document.getElementById('mobile-landscape-css')) {
         const style = document.createElement('style');
         style.id = 'mobile-landscape-css';
@@ -2187,7 +2311,6 @@ window.addEventListener('resize', () => {
         document.head.appendChild(style);
     }
 
-    // 5. EKRAN BOYUTUNU ZORLA EŞİTLE (iPhone döndürme gecikmesini giderir)
     function syncViewportSize() {
         window.scrollTo(0, 0);
         const { w, h } = getRealViewport();
@@ -2225,7 +2348,6 @@ window.addEventListener('resize', () => {
         scheduleViewportSync();
     }
 
-    // 6. DİKEY EKRAN UYARISI (iPhone ve Android'e Özel Yönlendirme)
     let userDismissedPortrait = false;
     const rotateOv = document.createElement('div');
     rotateOv.id = 'rotate-landscape-overlay';
