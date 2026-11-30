@@ -1,337 +1,469 @@
+// ============================================================================
+// EV KAOSU — ÇOK OYUNCULU SUNUCU (HAYALET TEMİZLEYİCİ & HOST DEVRALMA DESTEKLİ)
+// ============================================================================
 const express = require('express');
 const http = require('http');
-const { Server } = require('socket.io');
 const path = require('path');
-const fs = require('fs');
+const { Server } = require('socket.io');
 
 const app = express();
 const server = http.createServer(app);
-
-// Render.com ve Android APK (Capacitor / TWA) bağlantıları için CORS açık
 const io = new Server(server, {
-    cors: {
-        origin: "*",
-        methods: ["GET", "POST"]
-    }
+    cors: { origin: "*", methods: ["GET", "POST"] },
+    pingInterval: 10000, // 10 sn'de bir bağlantı kontrolü (kilitli telefonları hızlı yakalar)
+    pingTimeout: 8000    // 8 sn cevap gelmezse hayalet bağlantıyı hemen düşürür
 });
 
-const publicPath = path.join(__dirname, 'public');
-app.use(express.static(publicPath));
-app.use(express.static(__dirname));
+app.use(express.static(path.join(__dirname, 'public')));
 
-app.get('/', (req, res) => {
-    const pubIndex = path.join(publicPath, 'index.html');
-    if (fs.existsSync(pubIndex)) {
-        res.sendFile(pubIndex);
-    } else {
-        res.sendFile(path.join(__dirname, 'index.html'));
-    }
-});
-
-// Sağlık kontrolü (Render.com için)
-app.get('/health', (req, res) => res.status(200).send('OK'));
-
-const TUM_KARAKTERLER = [
-    "Mertoli", "Siber Şükrü", "Zaffline", "Zabıtator Uğur",
-    "Madik Osman", "Berlinyo", "Svedoğuz", "Yaban Ozan"
+const KARAKTERLER = [
+    { name: "Mertoli", key: "mertoli" },
+    { name: "Siber Şükrü", key: "siber_sukru" },
+    { name: "Zaffline", key: "zaffline" },
+    { name: "Zabıtator Uğur", key: "zabitator_ugur" },
+    { name: "Madik Osman", key: "madik_osman" },
+    { name: "Berlinyo", key: "berlinyo" },
+    { name: "Svedoğuz", key: "svedoguz" },
+    { name: "Yaban Ozan", key: "yaban_ozan" }
 ];
 
-function karakterNormalize(raw) {
-    if (!raw) return "Mertoli";
-    const s = String(raw).toLowerCase().trim();
-    if (s.includes("sukru") || s.includes("şükrü") || s.includes("siber")) return "Siber Şükrü";
-    if (s.includes("zaff") || s.includes("zafer")) return "Zaffline";
-    if (s.includes("ugur") || s.includes("uğur") || s.includes("zabit")) return "Zabıtator Uğur";
-    if (s.includes("osman") || s.includes("madik")) return "Madik Osman";
-    if (s.includes("berlin") || s.includes("gorkem") || s.includes("görkem")) return "Berlinyo";
-    if (s.includes("svedo") || s.includes("oguz") || s.includes("oğuz")) return "Svedoğuz";
-    if (s.includes("ozan") || s.includes("yaban")) return "Yaban Ozan";
-    return "Mertoli";
+function charKeyCoz(ad) {
+    const s = String(ad || '').toLowerCase()
+        .replace(/ğ/g, 'g').replace(/ü/g, 'u').replace(/ş/g, 's')
+        .replace(/ı/g, 'i').replace(/İ/g, 'i').replace(/ö/g, 'o').replace(/ç/g, 'c')
+        .replace(/\s+/g, '_');
+    const found = KARAKTERLER.find(k => k.key === s || k.name.toLowerCase() === String(ad || '').toLowerCase());
+    if (found) return found.key;
+    if (s.includes('mert')) return 'mertoli';
+    if (s.includes('sukru') || s.includes('siber')) return 'siber_sukru';
+    if (s.includes('zaf')) return 'zaffline';
+    if (s.includes('ugur') || s.includes('zabit')) return 'zabitator_ugur';
+    if (s.includes('osman') || s.includes('madik')) return 'madik_osman';
+    if (s.includes('berlin')) return 'berlinyo';
+    if (s.includes('sved') || s.includes('oguz')) return 'svedoguz';
+    if (s.includes('ozan') || s.includes('yaban')) return 'yaban_ozan';
+    return 'mertoli';
 }
 
-function ilkBosKarakteriBul() {
-    const alinanlar = new Set(
-        Object.values(ortakLobi.oyuncular).map(o => o.karakter)
-    );
-    return TUM_KARAKTERLER.find(k => !alinanlar.has(k)) || TUM_KARAKTERLER[0];
+function charNameFromKey(key) {
+    const found = KARAKTERLER.find(k => k.key === key);
+    return found ? found.name : "Mertoli";
 }
 
-let ortakLobi = {
-    oyundaMi: false,
-    hostId: null,
-    ayarlar: {
-        oyunModu: "hybrid",
-        sure: 120,
-        botDoldur: true,
-        kisiSayisi: 8
-    },
-    oyuncular: {},
-    botlar: [],
-    macVerisi: null
+// SUNUCU DURUMU
+let oyuncular = {};         // socketId -> { id, karakter, charKey, takim, izleyiciMi, sonAktif, gorunur, sonGorunur }
+let secilenKarakterler = {}; // karakterAdi & charKey -> socketId
+let hostId = null;
+let macDevamEdiyor = false;
+let sonMacVerisi = null;
+
+let ayarlar = {
+    oyunModu: "hybrid",
+    sure: 180,
+    botDoldur: true,
+    kisiSayisi: 8
 };
 
-function lobiyiGuncelle() {
-    const secilenKarakterler = {};
-    Object.values(ortakLobi.oyuncular).forEach(o => {
-        if (o.karakter) secilenKarakterler[o.karakter] = o.id;
-    });
-
-    io.emit('lobiGuncellendi', {
-        oyundaMi: ortakLobi.oyundaMi,
-        hostId: ortakLobi.hostId,
-        ayarlar: ortakLobi.ayarlar,
-        oyuncular: ortakLobi.oyuncular,
-        secilenKarakterler
+function seciliHaritayiYenile() {
+    secilenKarakterler = {};
+    Object.values(oyuncular).forEach(o => {
+        if (o && o.karakter) {
+            secilenKarakterler[o.karakter] = o.id;
+            secilenKarakterler[o.charKey] = o.id;
+        }
     });
 }
 
-io.on('connection', (socket) => {
-    if (!ortakLobi.hostId || !ortakLobi.oyuncular[ortakLobi.hostId]) {
-        ortakLobi.hostId = socket.id;
+function bosKarakterBul() {
+    const alinanKeys = new Set(Object.values(oyuncular).map(o => o.charKey));
+    const bos = KARAKTERLER.find(k => !alinanKeys.has(k.key));
+    return bos || KARAKTERLER[0];
+}
+
+function hostKontrolEtVeAta() {
+    const ids = Object.keys(oyuncular);
+    if (ids.length === 0) {
+        hostId = null;
+        macDevamEdiyor = false;
+        sonMacVerisi = null;
+        return false;
+    }
+    if (!hostId || !oyuncular[hostId]) {
+        const aktifAday = ids.find(id => oyuncular[id].gorunur !== false) || ids[0];
+        hostId = aktifAday;
+        io.emit('hostDegisti', { yeniHostId: hostId });
+        return true;
+    }
+    return false;
+}
+
+function lobiYayinla() {
+    seciliHaritayiYenile();
+    hostKontrolEtVeAta();
+    io.emit('lobiGuncellendi', {
+        hostId,
+        oyuncular,
+        secilenKarakterler,
+        ayarlar
+    });
+}
+
+function oyuncuyuKaldir(id, sebep = '') {
+    const ayrilan = oyuncular[id];
+    if (!ayrilan) return;
+
+    delete oyuncular[id];
+    seciliHaritayiYenile();
+
+    const sock = io.sockets.sockets.get(id);
+    if (sock && sebep === 'afk') {
+        sock.emit('lobiUyari', 'Uzun süre hareketsiz kaldığın için lobiden çıkarıldın.');
+        sock.disconnect(true);
     }
 
-    const atananKarakter = ilkBosKarakteriBul();
-    const oyuncuSayisi = Object.keys(ortakLobi.oyuncular).length;
+    io.emit('oyuncuAyrildi', { id, karakter: ayrilan.karakter });
 
-    ortakLobi.oyuncular[socket.id] = {
+    if (hostId === id) {
+        hostId = null;
+        hostKontrolEtVeAta();
+    }
+
+    if (Object.keys(oyuncular).length === 0) {
+        macDevamEdiyor = false;
+        sonMacVerisi = null;
+    }
+
+    lobiYayinla();
+}
+
+// ============================================================================
+// OTOMATİK HAYALET & AFK EV SAHİBİ TEMİZLEYİCİ (HER 5 SANİYEDE BİR)
+// ============================================================================
+setInterval(() => {
+    const now = Date.now();
+    const ids = Object.keys(oyuncular);
+    if (ids.length === 0) return;
+
+    let degisti = false;
+
+    // 1) Socket.io'da artık fiilen olmayan ölü kayıtları temizle
+    ids.forEach(id => {
+        if (!io.sockets.sockets.has(id)) {
+            oyuncuyuKaldir(id, 'dead');
+            degisti = true;
+        }
+    });
+
+    if (macDevamEdiyor) return;
+
+    const kalanIds = Object.keys(oyuncular);
+    if (kalanIds.length === 0) return;
+
+    // 2) Lobide sekmesi gizli/arka planda kalan veya 35 sn sinyal vermeyen hayaletleri çıkar
+    kalanIds.forEach(id => {
+        const o = oyuncular[id];
+        if (!o) return;
+        const sessizSure = now - (o.sonAktif || now);
+        const gizliSure = o.gorunur === false ? (now - (o.sonGorunur || now)) : 0;
+
+        if ((o.gorunur === false && gizliSure > 35000) || sessizSure > 45000) {
+            // Tek kişi bile olsa arka planda ölü duruyorsa temizle
+            if (kalanIds.length > 1 || sessizSure > 60000) {
+                oyuncuyuKaldir(id, 'afk');
+                degisti = true;
+            }
+        }
+    });
+
+    // 3) Ev Sahibi sekmesini alta aldıysa (12 sn'den uzun) ve başka aktif oyuncu varsa yetkiyi devret
+    if (hostId && oyuncular[hostId]) {
+        const host = oyuncular[hostId];
+        const hostGizli = host.gorunur === false && (now - (host.sonGorunur || now)) > 12000;
+        const hostSessiz = (now - (host.sonAktif || now)) > 20000;
+
+        if (hostGizli || hostSessiz) {
+            const aktifBaska = Object.values(oyuncular).find(
+                o => o.id !== hostId && o.gorunur !== false && (now - (o.sonAktif || 0)) < 20000
+            );
+            if (aktifBaska) {
+                hostId = aktifBaska.id;
+                io.emit('hostDegisti', { yeniHostId: hostId });
+                degisti = true;
+            }
+        }
+    }
+
+    if (degisti) lobiYayinla();
+}, 5000);
+
+// ============================================================================
+// SOCKET.IO BAĞLANTI & OLAY YÖNETİMİ
+// ============================================================================
+io.on('connection', (socket) => {
+    const now = Date.now();
+    const secim = bosKarakterBul();
+
+    oyuncular[socket.id] = {
         id: socket.id,
-        karakter: atananKarakter,
-        hazir: true,
-        izleyiciMi: ortakLobi.oyundaMi || oyuncuSayisi >= 8,
+        karakter: secim.name,
+        charKey: secim.key,
         takim: null,
-        spawnIdx: oyuncuSayisi % 8
+        izleyiciMi: macDevamEdiyor,
+        sonAktif: now,
+        gorunur: true,
+        sonGorunur: now
     };
 
-    if (ortakLobi.oyundaMi) {
-        socket.emit('izleyiciModuBasla', {
-            mesaj: 'Maç devam ediyor! İzleyici modundasın.',
-            macVerisi: ortakLobi.macVerisi
-        });
+    if (!hostId || !oyuncular[hostId]) {
+        hostId = socket.id;
     }
 
-    lobiyiGuncelle();
+    if (macDevamEdiyor && sonMacVerisi) {
+        sonMacVerisi.oyuncular[socket.id] = { ...oyuncular[socket.id], spawnIdx: 0 };
+        socket.emit('izleyiciModuBasla', {
+            mesaj: 'Maç şu an devam ediyor — izleyici modundasın, tur bitince lobiye katılacaksın!',
+            macVerisi: sonMacVerisi
+        });
+    } else {
+        lobiYayinla();
+    }
 
-    // --- LOBİ İŞLEMLERİ ---
-    socket.on('karakterSec', (karakterAdi) => {
-        const oyuncu = ortakLobi.oyuncular[socket.id];
-        if (!oyuncu || ortakLobi.oyundaMi) return;
-
-        const normAd = karakterNormalize(karakterAdi);
-        const baskasiSecti = Object.values(ortakLobi.oyuncular).some(
-            o => o.id !== socket.id && o.karakter === normAd
-        );
-
-        if (baskasiSecti) {
-            socket.emit('lobiUyari', `${normAd} başka bir oyuncu tarafından kapıldı!`);
-            return;
+    // Canlılık sinyali (oyun.js her 5 sn'de bir ve sekme görünürlüğü değişince yollar)
+    socket.on('lobiAktif', (veri = {}) => {
+        const o = oyuncular[socket.id];
+        if (!o) return;
+        const t = Date.now();
+        o.sonAktif = t;
+        const yeniGorunur = veri.gorunur !== false;
+        if (o.gorunur !== yeniGorunur) {
+            o.gorunur = yeniGorunur;
+            if (!yeniGorunur) o.sonGorunur = t;
+        } else if (yeniGorunur) {
+            o.sonGorunur = t;
         }
-
-        oyuncu.karakter = normAd;
-        lobiyiGuncelle();
     });
 
-    socket.on('ayarlariGuncelle', (yeniAyarlar) => {
-        if (!yeniAyarlar) return;
-        if (yeniAyarlar.oyunModu) ortakLobi.ayarlar.oyunModu = yeniAyarlar.oyunModu;
-        if (yeniAyarlar.sure !== undefined) ortakLobi.ayarlar.sure = Math.max(30, parseInt(yeniAyarlar.sure, 10) || 120);
-        if (yeniAyarlar.botDoldur !== undefined) ortakLobi.ayarlar.botDoldur = Boolean(yeniAyarlar.botDoldur);
-        if (yeniAyarlar.kisiSayisi !== undefined) {
-            ortakLobi.ayarlar.kisiSayisi = Math.min(8, Math.max(2, parseInt(yeniAyarlar.kisiSayisi, 10) || 8));
-        }
-        lobiyiGuncelle();
-    });
+    // MANUEL EV SAHİPLİĞİ DEVRALMA VE HAYALET TEMİZLEME
+    socket.on('hostDevral', () => {
+        const talepEden = oyuncular[socket.id];
+        if (!talepEden || macDevamEdiyor) return;
 
-    socket.on('oyunuBaslat', (secilenKarakter) => {
-        const isteyen = ortakLobi.oyuncular[socket.id];
-        if (isteyen && secilenKarakter) {
-            const normAd = karakterNormalize(secilenKarakter);
-            const cakisma = Object.values(ortakLobi.oyuncular).some(
-                o => o.id !== socket.id && o.karakter === normAd
-            );
-            if (!cakisma) isteyen.karakter = normAd;
-        }
+        const nowT = Date.now();
+        talepEden.sonAktif = nowT;
+        talepEden.gorunur = true;
+        talepEden.sonGorunur = nowT;
 
-        const tumOyuncular = Object.values(ortakLobi.oyuncular);
-        tumOyuncular.forEach((o, idx) => {
-            o.izleyiciMi = false;
-            o.spawnIdx = idx % 8;
-            o.takim = null;
+        // Önce fiilen kopmuş veya 15 sn'dir tepki vermeyen hayaletleri temizle
+        Object.keys(oyuncular).forEach(id => {
+            if (id === socket.id) return;
+            const o = oyuncular[id];
+            const kopuk = !io.sockets.sockets.has(id);
+            const afk = (nowT - (o.sonAktif || 0)) > 15000 || o.gorunur === false;
+            if (kopuk || afk) {
+                oyuncuyuKaldir(id, 'afk');
+            }
         });
 
-        const secilenler = tumOyuncular.map(o => o.karakter).filter(Boolean);
-        const bosKarakterler = TUM_KARAKTERLER.filter(k => !secilenler.includes(k));
+        // Ev sahipliğini isteyen oyuncuya ver
+        hostId = socket.id;
+        io.emit('hostDegisti', { yeniHostId: hostId });
+        lobiYayinla();
+    });
 
-        // Bot Doldur AÇIKSA hedef kişi sayısına kadar bot ekle; KAPALIYSA hiç bot koyma
-        const hedefKisi = ortakLobi.ayarlar.kisiSayisi || 8;
-        const botSayisi = ortakLobi.ayarlar.botDoldur
-            ? Math.max(0, Math.min(bosKarakterler.length, hedefKisi - tumOyuncular.length))
+    // Karakter seçimi
+    socket.on('karakterSec', (charName) => {
+        const o = oyuncular[socket.id];
+        if (!o || macDevamEdiyor) return;
+        o.sonAktif = Date.now();
+        o.gorunur = true;
+
+        const key = charKeyCoz(charName);
+        const dogruAd = charNameFromKey(key);
+        const baskasiAldi = Object.values(oyuncular).some(x => x.id !== socket.id && x.charKey === key);
+        if (baskasiAldi) {
+            socket.emit('lobiUyari', `${dogruAd} karakterini başka bir oyuncu seçti!`);
+            return;
+        }
+        o.karakter = dogruAd;
+        o.charKey = key;
+        lobiYayinla();
+    });
+
+    // Lobi ayarları (sadece Ev Sahibi)
+    socket.on('ayarlariGuncelle', (yeni) => {
+        if (socket.id !== hostId || macDevamEdiyor || !yeni) return;
+        if (oyuncular[socket.id]) oyuncular[socket.id].sonAktif = Date.now();
+
+        if (yeni.oyunModu) {
+            ayarlar.oyunModu = (yeni.oyunModu === 'risk' || yeni.oyunModu === 'team') ? yeni.oyunModu : 'hybrid';
+        }
+        if (yeni.sure !== undefined) {
+            ayarlar.sure = Math.max(60, Math.min(600, parseInt(yeni.sure, 10) || 180));
+        }
+        if (yeni.botDoldur !== undefined) {
+            ayarlar.botDoldur = Boolean(yeni.botDoldur);
+        }
+        if (yeni.kisiSayisi !== undefined) {
+            ayarlar.kisiSayisi = Math.max(2, Math.min(8, parseInt(yeni.kisiSayisi, 10) || 8));
+        }
+        lobiYayinla();
+    });
+
+    // Maçı başlat
+    socket.on('oyunuBaslat', (seciliKarakter) => {
+        if (!oyuncular[socket.id]) return;
+        if (hostId && oyuncular[hostId] && socket.id !== hostId) return;
+        hostId = socket.id;
+
+        if (seciliKarakter) {
+            const key = charKeyCoz(seciliKarakter);
+            const baskasiAldi = Object.values(oyuncular).some(x => x.id !== socket.id && x.charKey === key);
+            if (!baskasiAldi) {
+                oyuncular[socket.id].charKey = key;
+                oyuncular[socket.id].karakter = charNameFromKey(key);
+            }
+        }
+
+        // Başlamadan hemen önce kopmuş soketleri temizle
+        Object.keys(oyuncular).forEach(id => {
+            if (!io.sockets.sockets.has(id)) delete oyuncular[id];
+        });
+
+        const gercekListe = Object.values(oyuncular);
+        const alinanKeys = new Set(gercekListe.map(o => o.charKey));
+        const bostaKarakterler = KARAKTERLER.filter(k => !alinanKeys.has(k.key));
+
+        const hedefBotSayisi = ayarlar.botDoldur
+            ? Math.max(0, Math.min(bostaKarakterler.length, ayarlar.kisiSayisi - gercekListe.length))
             : 0;
 
-        ortakLobi.botlar = bosKarakterler.slice(0, botSayisi).map((botKarakter, idx) => ({
-            id: `bot_${idx + 1}`,
-            isim: botKarakter,
-            karakter: botKarakter,
-            botMu: true,
+        const botlar = bostaKarakterler.slice(0, hedefBotSayisi).map((k, idx) => ({
+            id: `bot_${k.key}`,
+            key: k.key,
+            karakter: k.name,
+            name: k.name,
             takim: null,
-            spawnIdx: (tumOyuncular.length + idx) % 8
+            spawnIdx: gercekListe.length + idx
         }));
 
-        // Takım Savaşı modundaysa dengeli Mavi / Kırmızı dağıtımı sunucuda tek seferde yap
-        if (ortakLobi.ayarlar.oyunModu === 'team') {
-            const katilimcilar = [...tumOyuncular, ...ortakLobi.botlar];
-            for (let i = katilimcilar.length - 1; i > 0; i--) {
+        const macOyunculari = {};
+        gercekListe.forEach((o, idx) => {
+            o.izleyiciMi = false;
+            o.sonAktif = Date.now();
+            macOyunculari[o.id] = {
+                id: o.id,
+                karakter: o.karakter,
+                charKey: o.charKey,
+                takim: null,
+                izleyiciMi: false,
+                spawnIdx: idx
+            };
+        });
+
+        // Takım Savaşı modunda dengeli Mavi/Kırmızı dağıtımı
+        if (ayarlar.oyunModu === 'team') {
+            const tumKatilimcilar = [...Object.values(macOyunculari), ...botlar];
+            for (let i = tumKatilimcilar.length - 1; i > 0; i--) {
                 const j = Math.floor(Math.random() * (i + 1));
-                [katilimcilar[i], katilimcilar[j]] = [katilimcilar[j], katilimcilar[i]];
+                [tumKatilimcilar[i], tumKatilimcilar[j]] = [tumKatilimcilar[j], tumKatilimcilar[i]];
             }
-            const yari = Math.ceil(katilimcilar.length / 2);
-            katilimcilar.forEach((k, idx) => {
-                k.takim = idx < yari ? 'BLUE' : 'RED';
+            const yari = Math.ceil(tumKatilimcilar.length / 2);
+            tumKatilimcilar.forEach((p, idx) => {
+                p.takim = idx < yari ? 'BLUE' : 'RED';
+                if (oyuncular[p.id]) oyuncular[p.id].takim = p.takim;
             });
         }
 
-        ortakLobi.oyundaMi = true;
-        ortakLobi.macVerisi = {
-            hostId: ortakLobi.hostId,
-            ayarlar: { ...ortakLobi.ayarlar },
-            oyuncular: ortakLobi.oyuncular,
-            botlar: ortakLobi.botlar,
-            baslangicZamani: Date.now()
+        macDevamEdiyor = true;
+        sonMacVerisi = {
+            hostId,
+            ayarlar: { ...ayarlar },
+            oyuncular: macOyunculari,
+            botlar
         };
 
-        io.emit('macBasliyor', ortakLobi.macVerisi);
+        io.emit('macBasliyor', sonMacVerisi);
     });
 
-    socket.on('lobiyeDon', () => {
-        ortakLobi.oyundaMi = false;
-        ortakLobi.botlar = [];
-        ortakLobi.macVerisi = null;
-        Object.values(ortakLobi.oyuncular).forEach(o => {
-            o.izleyiciMi = false;
-            o.takim = null;
-        });
-        io.emit('lobiyeDonuldu');
-        lobiyiGuncelle();
-    });
-
-    // --- GERÇEK ZAMANLI MAÇ İÇİ SENKRONİZASYON ---
-
-    // 1. Oyuncu pozisyon, animasyon, HP, baygınlık ve puan aktarımı
+    // Maç içi senkronizasyon olayları
     socket.on('oyuncuDurum', (veri) => {
-        if (!ortakLobi.oyundaMi || !veri) return;
-        veri.id = socket.id;
-        socket.broadcast.emit('oyuncuGuncellendi', veri);
+        if (oyuncular[socket.id]) oyuncular[socket.id].sonAktif = Date.now();
+        socket.broadcast.emit('oyuncuGuncellendi', { id: socket.id, ...veri });
     });
 
-    // 2. Botların anlık durumu (Sadece Host hesaplar ve diğer oyunculara yayınlar)
-    socket.on('botDurumlari', (botListesi) => {
-        if (!ortakLobi.oyundaMi || socket.id !== ortakLobi.hostId) return;
-        socket.broadcast.emit('botlarGuncellendi', botListesi);
+    socket.on('botDurumlari', (liste) => {
+        if (socket.id !== hostId) return;
+        socket.broadcast.emit('botlarGuncellendi', liste);
     });
 
-    // 3. Gerçek oyuncuya hasar / yumruk / süper güç aktarımı
     socket.on('oyuncuHasar', (veri) => {
-        if (!ortakLobi.oyundaMi || !veri || !veri.hedefId) return;
-        io.to(veri.hedefId).emit('banaHasarGeldi', {
-            ...veri,
-            saldiranId: socket.id
-        });
+        if (!veri || !veri.hedefId) return;
+        io.to(veri.hedefId).emit('banaHasarGeldi', { saldiranId: socket.id, ...veri });
     });
 
-    // 4. Host dışındaki bir oyuncu bota vurduğunda Host'a bildir (yetkili hasar işleme)
     socket.on('botHasar', (veri) => {
-        if (!ortakLobi.oyundaMi || !veri || !ortakLobi.hostId) return;
-        io.to(ortakLobi.hostId).emit('botHasarIsle', {
-            ...veri,
-            saldiranId: socket.id
-        });
+        if (!hostId || !veri) return;
+        io.to(hostId).emit('botHasarIsle', { saldiranId: socket.id, ...veri });
     });
 
-    // 5. Baygın gerçek oyuncuyu omuzlama / bırakma / terastan fırlatma
     socket.on('oyuncuTasi', (veri) => {
-        if (!ortakLobi.oyundaMi || !veri || !veri.hedefId) return;
-        socket.broadcast.emit('oyuncuTasindi', {
-            ...veri,
-            tasiyanId: socket.id
-        });
+        if (!veri || !veri.hedefId) return;
+        io.to(veri.hedefId).emit('oyuncuTasindi', { tasiyanId: socket.id, ...veri });
     });
 
-    // 6. Eşya tutma / yere koyma / fırlatma senkronizasyonu
     socket.on('esyaGuncelle', (veri) => {
-        if (!ortakLobi.oyundaMi || !veri) return;
-        socket.broadcast.emit('esyaGuncellendi', {
-            ...veri,
-            yapanId: socket.id
-        });
+        if (!veri) return;
+        socket.broadcast.emit('esyaGuncellendi', { yapanId: socket.id, ...veri });
     });
 
-    // 7. Sabotaj ve tamir senkronizasyonu (elektrik kesintisi, su baskını, ters kontrol)
     socket.on('sabotajYapildi', (veri) => {
-        if (!ortakLobi.oyundaMi || !veri) return;
-        socket.broadcast.emit('sabotajUygula', {
-            ...veri,
-            yapanId: socket.id
-        });
+        if (!veri) return;
+        socket.broadcast.emit('sabotajUygula', veri);
     });
 
-    // 8. Şifa / çay / kahve istasyonu kullanımı senkronizasyonu
     socket.on('sifaKullanildi', (veri) => {
-        if (!ortakLobi.oyundaMi || !veri) return;
-        socket.broadcast.emit('sifaGuncelle', {
-            ...veri,
-            yapanId: socket.id
-        });
+        if (!veri) return;
+        socket.broadcast.emit('sifaGuncelle', veri);
     });
 
-    // 9. Kırmızı Alarm senkronizasyonu
     socket.on('kirmiziAlarm', (veri) => {
-        if (!ortakLobi.oyundaMi || !veri) return;
+        if (!veri) return;
         socket.broadcast.emit('kirmiziAlarmCal', veri);
     });
 
-    // 10. Süper güç görsel efekt yayını
-    socket.on('superGucEfekt', (veri) => {
-        if (!ortakLobi.oyundaMi || !veri) return;
-        socket.broadcast.emit('superGucGoster', {
-            ...veri,
-            yapanId: socket.id
-        });
+    socket.on('superGuc', (veri) => {
+        if (!veri) return;
+        socket.broadcast.emit('superGucGoster', { id: socket.id, ...veri });
     });
 
-    // 11. Maç sonu senkronizasyonu
+    socket.on('superGucKullanildi', (veri) => {
+        if (!veri) return;
+        socket.broadcast.emit('superGucGoster', { id: socket.id, ...veri });
+    });
+
     socket.on('macBitti', (veri) => {
-        if (!ortakLobi.oyundaMi) return;
-        ortakLobi.oyundaMi = false;
-        io.emit('macBitirildi', veri);
+        macDevamEdiyor = false;
+        socket.broadcast.emit('macBitirildi', veri || {});
     });
 
-    // --- BAĞLANTI KOPMASI & HOST DEVRİ ---
+    socket.on('lobiyeDon', () => {
+        macDevamEdiyor = false;
+        sonMacVerisi = null;
+        Object.values(oyuncular).forEach(o => {
+            o.izleyiciMi = false;
+            o.takim = null;
+            o.sonAktif = Date.now();
+        });
+        io.emit('lobiyeDonuldu');
+        lobiYayinla();
+    });
+
     socket.on('disconnect', () => {
-        const cikan = ortakLobi.oyuncular[socket.id];
-        delete ortakLobi.oyuncular[socket.id];
-
-        if (cikan && ortakLobi.oyundaMi) {
-            io.emit('oyuncuAyrildi', { id: socket.id, karakter: cikan.karakter });
-        }
-
-        if (socket.id === ortakLobi.hostId) {
-            const kalanIdler = Object.keys(ortakLobi.oyuncular);
-            ortakLobi.hostId = kalanIdler.length > 0 ? kalanIdler[0] : null;
-            if (ortakLobi.hostId && ortakLobi.oyundaMi) {
-                io.emit('hostDegisti', { yeniHostId: ortakLobi.hostId });
-            }
-        }
-
-        if (Object.keys(ortakLobi.oyuncular).length === 0) {
-            ortakLobi.oyundaMi = false;
-            ortakLobi.botlar = [];
-            ortakLobi.macVerisi = null;
-        }
-
-        lobiyiGuncelle();
+        oyuncuyuKaldir(socket.id, 'disconnect');
     });
 });
 
 const PORT = process.env.PORT || 3005;
-server.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, () => {
     console.log(`✅ EV KAOSU SUNUCU HAZIR! Port: ${PORT}`);
 });
