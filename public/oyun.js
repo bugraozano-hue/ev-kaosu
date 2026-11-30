@@ -1,5 +1,5 @@
 // ============================================================================
-// MODÜL 4: ÇOK OYUNCULU SENKRONİZASYON, ZORLU GÖREV KANCALARI, MULTI-TOUCH & MOBİL
+// MODÜL 4: ÇOK OYUNCULU SENKRONİZASYON, HOST DEVRALMA, ZORLU GÖREVLER & MOBİL
 // ============================================================================
 
 // Render.com'a yüklediğinde veya APK derlerken sunucu adresini buraya yaz:
@@ -47,6 +47,23 @@ function getChaosRule(key, fallback) {
     return (window.CHAOS_RULES && typeof window.CHAOS_RULES[key] === 'number') ? window.CHAOS_RULES[key] : fallback;
 }
 
+// ============================================================================
+// OTOMATİK CANLILIK SİNYALİ (HAYALET / AFK BAĞLANTI KORUMASI)
+// ============================================================================
+function sendLobbyHeartbeat() {
+    if (!socket || typeof socket.emit !== 'function') return;
+    socket.emit('lobiAktif', { gorunur: !document.hidden });
+}
+setInterval(sendLobbyHeartbeat, 5000);
+document.addEventListener('visibilitychange', sendLobbyHeartbeat);
+window.addEventListener('focus', sendLobbyHeartbeat);
+window.addEventListener('pagehide', () => {
+    if (socket && typeof socket.emit === 'function') {
+        socket.emit('lobiAktif', { gorunur: false });
+    }
+});
+socket.on('connect', sendLobbyHeartbeat);
+
 // 6. AŞAMA OYUNCU CEZA VE TAŞINMA DEĞİŞKENLERİ
 window.myKnockedTimer = 0;
 window.playerRespawnTimer = 0;
@@ -89,7 +106,7 @@ function isPlayerIncapacitated() {
 })();
 
 // ============================================================================
-// LOBİYE "BOT DOLDUR", "HEDEF KİŞİ" VE "BAĞLI OYUNCULAR" PANELİ EKLEME
+// LOBİYE "BOT DOLDUR", "HEDEF KİŞİ" VE "👑 SAHİPLİĞİ AL" PANELİ EKLEME
 // ============================================================================
 (function injectLobbyMultiplayerPanel() {
     function mountPanel() {
@@ -103,7 +120,7 @@ function isPlayerIncapacitated() {
         panel.id = 'lobby-mp-panel';
         panel.style.cssText = `
             display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
-            gap: 12px; margin: 10px auto; padding: 10px 14px; max-width: 780px;
+            gap: 10px; margin: 10px auto; padding: 10px 14px; max-width: 820px;
             background: rgba(15, 23, 42, 0.88); border: 1.5px solid #334155;
             border-radius: 12px; font-family: system-ui, sans-serif; color: #f8fafc; font-size: 13px;
         `;
@@ -111,6 +128,11 @@ function isPlayerIncapacitated() {
             <span id="lobby-online-badge" style="background:rgba(128,237,153,0.16); border:1px solid #80ed99; color:#80ed99; padding:4px 10px; border-radius:20px; font-weight:900;">
                 👑 Ev Sahibi Sensin | 👤 1 Oyuncu
             </span>
+            <button id="btn-claim-host" type="button" style="
+                display: none; padding: 5px 12px; border-radius: 20px; border: 1.5px solid #ffb703;
+                background: linear-gradient(90deg, #f59e0b, #fbbf24); color: #0b1320;
+                font-weight: 900; font-size: 12px; cursor: pointer;
+            ">👑 Sahipliği Al</button>
             <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-weight:800; color:#ffb703;">
                 <input type="checkbox" id="lobbyBotFillToggle" checked style="width:16px; height:16px; accent-color:#ffb703; cursor:pointer;">
                 🤖 Boş Yerleri Botla Doldur
@@ -132,6 +154,13 @@ function isPlayerIncapacitated() {
         } else {
             anchor.insertBefore(panel, anchor.firstChild);
         }
+
+        document.getElementById('btn-claim-host')?.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            socket.emit('hostDevral');
+            setHeldText('👑 Ev sahipliği talep edildi ve hayalet bağlantılar temizlendi!');
+        });
 
         document.getElementById('lobbyBotFillToggle')?.addEventListener('change', (e) => {
             lobiSunucuVerisi.botDoldur = e.target.checked;
@@ -251,6 +280,7 @@ function yerelLobiyeDon() {
     if (goOverlay) goOverlay.style.display = 'none';
     const lobbyOverlay = document.getElementById('lobby-overlay');
     if (lobbyOverlay) lobbyOverlay.style.display = 'flex';
+    sendLobbyHeartbeat();
 }
 
 function lobiKilitleriniAc() {
@@ -267,6 +297,11 @@ function lobiKilitleriniAc() {
             socket.emit('karakterSec', charName);
         };
     });
+
+    const claimBtn = document.getElementById('btn-claim-host');
+    if (claimBtn) {
+        claimBtn.style.display = benHostMuyum ? 'none' : 'inline-block';
+    }
 
     const launchBtn = document.getElementById('btn-launch-game');
     if (launchBtn) {
@@ -387,7 +422,8 @@ socket.on('lobiyeDonuldu', () => yerelLobiyeDon());
 socket.on('hostDegisti', ({ yeniHostId }) => {
     benHostMuyum = (socket.id === yeniHostId);
     window.benHostMuyum = benHostMuyum;
-    if (benHostMuyum) setHeldText(`👑 Ev Sahibi ayrıldı — artık Bot AI kontrolü sende!`);
+    lobiKilitleriniAc();
+    if (benHostMuyum) setHeldText(`👑 Ev Sahibi artık sensin! Ayarları yapıp maçı başlatabilirsin.`);
 });
 
 socket.on('oyuncuAyrildi', ({ id, karakter }) => {
@@ -423,7 +459,6 @@ socket.on('oyuncuGuncellendi', (v) => {
     rp.completedMission = Boolean(v.completedMission);
     if (v.stats) rp.stats = v.stats;
 
-    // Gerçek oyuncu terastan atıldığında Gizli Bodyguard B Planı tetiklemesi
     if (prevRespawn <= 0 && rp.respawnTimer > 0 && typeof window.onTargetThrownOffTerraceHook === 'function') {
         window.onTargetThrownOffTerraceHook(rp.charKey || rp.id, rp.name, 'Rakip');
     }
@@ -807,7 +842,6 @@ function registerBotComboAction(bot, actionType, amount = 1) {
             if (typeof trigger80PercentAlarm === 'function') trigger80PercentAlarm(bot.name, bRoom, 'BOT', bot);
         }
 
-        // BOTLAR MAÇI ERKEN BİTİREMEZ: Sadece bonus Kaos Puanı alıp yeni göreve başlar!
         if (m.currentStage >= 3) {
             awardBotChaos(bot, getChaosRule('MISSION_COMPLETE', 300));
             setHeldText(`🤖 ${bot.name} 3/3 görevini tamamlayıp +300 Kaos Puanı kaptı! (Maç devam ediyor)`);
@@ -888,7 +922,6 @@ function animate() {
         prevGameState = 'PLAYING';
     }
 
-    // Hasar & Bayılma değişimlerini algılayıp zorlu görev kancalarına bildir
     if (!window.isSpectatorMode) {
         if (myHp < prevMyHp && typeof window.onPlayerDamagedMissionHook === 'function') {
             window.onPlayerDamagedMissionHook();
@@ -902,7 +935,6 @@ function animate() {
         prevMyKnocked = isKnockedNow;
     }
 
-    // Sürekli çalışan görev mekanikleri (Oda Hakimiyeti, Kurye Turu, Risk Kartları)
     if (typeof window.tickMissionMechanics === 'function') {
         window.tickMissionMechanics(delta);
     }
@@ -1436,7 +1468,6 @@ function animate() {
             else { item.vx *= -0.45; item.vz *= -0.45; }
             item.group.position.y += item.vy; item.vy -= 0.016; item.group.rotation.x += 0.14;
 
-            // Terastan aşağı düşen mobilya kontrolü
             if (item.group.position.z > 15.8 || item.group.position.y < -1.0) {
                 if (item.thrownBy === 'PLAYER' && item.weight === 'heavy') {
                     ensureMyStats().furnitureThrows++;
@@ -1448,7 +1479,6 @@ function animate() {
                     }
                     setHeldText(`🚛 ${item.name} DAR TERASTAN AŞAĞI UÇURULDU!`);
                 }
-                // Eşya haritadan kaybolmasın diye orijinal yerine geri dönsün
                 item.group.position.set(item.origX, 0, item.origZ);
                 item.group.rotation.set(0, 0, 0);
                 item.vx = 0; item.vy = 0; item.vz = 0;
