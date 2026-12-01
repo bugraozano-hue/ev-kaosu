@@ -22,7 +22,8 @@ let lobiSunucuVerisi = {
     oyunModu: "hybrid",
     sure: 180,
     botDoldur: true,
-    kisiSayisi: 8
+    kisiSayisi: 8,
+    oyuncuHizi: 1.25
 };
 
 // Yardımcılar
@@ -146,6 +147,15 @@ function isPlayerIncapacitated() {
                     <option value="8" selected>8 Kişi</option>
                 </select>
             </label>
+            <label style="display:flex; align-items:center; gap:6px; font-weight:700; color:#38bdf8;">
+                🏃 Hız:
+                <select id="lobbySpeedSelect" style="background:#1e293b; color:#fff; border:1px solid #475569; border-radius:8px; padding:4px 8px; font-weight:bold; cursor:pointer;">
+                    <option value="1">1.0x Normal</option>
+                    <option value="1.25" selected>1.25x Hızlı</option>
+                    <option value="1.5">1.5x Turbo</option>
+                    <option value="1.8">1.8x Süper Kaos</option>
+                </select>
+            </label>
             <span id="lobby-bot-preview" style="font-size:12px; color:#94a3b8; font-weight:700;">(1 Gerçek + 7 Bot = 8 Kişi)</span>
         `;
 
@@ -169,6 +179,10 @@ function isPlayerIncapacitated() {
         document.getElementById('lobbyPlayerCountSelect')?.addEventListener('change', (e) => {
             lobiSunucuVerisi.kisiSayisi = parseInt(e.target.value, 10) || 8;
             socket.emit('ayarlariGuncelle', { kisiSayisi: lobiSunucuVerisi.kisiSayisi });
+        });
+        document.getElementById('lobbySpeedSelect')?.addEventListener('change', (e) => {
+            lobiSunucuVerisi.oyuncuHizi = parseFloat(e.target.value) || 1.25;
+            socket.emit('ayarlariGuncelle', { oyuncuHizi: lobiSunucuVerisi.oyuncuHizi });
         });
     }
 
@@ -337,6 +351,7 @@ socket.on('lobiGuncellendi', (veri) => {
         lobiSunucuVerisi.sure = parseInt(veri.ayarlar.sure, 10) || 180;
         lobiSunucuVerisi.botDoldur = veri.ayarlar.botDoldur !== undefined ? Boolean(veri.ayarlar.botDoldur) : true;
         lobiSunucuVerisi.kisiSayisi = parseInt(veri.ayarlar.kisiSayisi, 10) || 8;
+        lobiSunucuVerisi.oyuncuHizi = parseFloat(veri.ayarlar.oyuncuHizi) || 1.25;
     }
 
     const benimBilgim = veri.oyuncular?.[socket.id];
@@ -356,6 +371,11 @@ socket.on('lobiGuncellendi', (veri) => {
     if (countSelect) {
         countSelect.disabled = !benHostMuyum || !lobiSunucuVerisi.botDoldur;
         countSelect.value = String(lobiSunucuVerisi.kisiSayisi);
+        const speedSelect = document.getElementById('lobbySpeedSelect');
+        if (speedSelect) {
+            speedSelect.disabled = !benHostMuyum;
+            speedSelect.value = String(lobiSunucuVerisi.oyuncuHizi);
+        }
     }
 
     const realCount = Object.keys(veri.oyuncular || {}).length;
@@ -886,6 +906,9 @@ function animate() {
     requestAnimationFrame(animate);
     const delta = Math.min(clock.getDelta(), 0.1);
     const now = clock.getElapsedTime();
+    const dtScale = Math.min(2.2, Math.max(0.5, delta * 60));
+    const speedMult = parseFloat(window.aktifMacVerisi?.ayarlar?.oyuncuHizi || lobiSunucuVerisi.oyuncuHizi) || 1.25;
+
 
     if (typeof myActor === 'undefined' || !myActor || !myActor.rootGroup) {
         if (typeof renderer !== 'undefined' && typeof scene !== 'undefined' && typeof camera !== 'undefined') renderer.render(scene, camera);
@@ -1146,7 +1169,7 @@ function animate() {
             if (mySpeedBoostTimer > 0) mySpeedBoostTimer--;
             if (myPuddleCooldown > 0) myPuddleCooldown--;
 
-            let maxSpeed = (isRunning || mySpeedBoostTimer > 0) ? 0.195 : 0.135;
+            let maxSpeed = ((isRunning || mySpeedBoostTimer > 0) ? 0.195 : 0.135) * speedMult;
             if (selectedCharKey === 'berlinyo') maxSpeed *= 1.08;
             if ((heldItem && heldItem.weight === 'heavy') || carriedBot || carriedRemotePlayer) maxSpeed *= (selectedCharKey === 'mertoli' ? 0.85 : 0.72);
             else if (heldItem && heldItem.weight === 'medium') maxSpeed *= 0.85;
@@ -1166,9 +1189,11 @@ function animate() {
 
             const speedNow = Math.hypot(velX, velZ);
             if (speedNow > 0.008) {
-                if (canMoveTo(meGroup.position.x + velX, meGroup.position.z)) meGroup.position.x += velX;
+                const stepX = velX * dtScale;
+                const stepZ = velZ * dtScale;
+                if (canMoveTo(meGroup.position.x + stepX, meGroup.position.z)) meGroup.position.x += stepX;
                 else velX *= -0.4;
-                if (canMoveTo(meGroup.position.x, meGroup.position.z + velZ)) meGroup.position.z += velZ;
+                if (canMoveTo(meGroup.position.x, meGroup.position.z + stepZ)) meGroup.position.z += stepZ;
                 else velZ *= -0.4;
 
                 if (mySlipTimer === 0 && myActor.spinTimer <= 0) {
@@ -2000,8 +2025,10 @@ function animate() {
                 bPosture.rotation.z = hasTarget ? Math.sin(bot.actor.walkPhase) * 0.08 : 0;
 
                 let moved = false;
-                if (canMoveTo(bGroup.position.x + bot.vx, bGroup.position.z)) { bGroup.position.x += bot.vx; moved = true; } else if (!hasTarget) bot.vx *= -1;
-                if (canMoveTo(bGroup.position.x, bGroup.position.z + bot.vz)) { bGroup.position.z += bot.vz; moved = true; } else if (!hasTarget) bot.vz *= -1;
+                const bStepX = bot.vx * speedMult * dtScale;
+                const bStepZ = bot.vz * speedMult * dtScale;
+                if (canMoveTo(bGroup.position.x + bStepX, bGroup.position.z)) { bGroup.position.x += bStepX; moved = true; } else if (!hasTarget) bot.vx *= -1;
+                if (canMoveTo(bGroup.position.x, bGroup.position.z + bStepZ)) { bGroup.position.z += bStepZ; moved = true; } else if (!hasTarget) bot.vz *= -1;
 
                 if (moved && Math.hypot(bot.vx, bot.vz) > 0.005) {
                     if (bot.actor.spinTimer <= 0) bGroup.rotation.y = lerpAngle(bGroup.rotation.y, Math.atan2(bot.vx, bot.vz), 0.18);
