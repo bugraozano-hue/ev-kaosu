@@ -61,7 +61,8 @@ let ayarlar = {
     oyunModu: "hybrid",
     sure: 180,
     botDoldur: true,
-    kisiSayisi: 8
+    kisiSayisi: 8,
+    oyuncuHizi: 1.25
 };
 
 function seciliHaritayiYenile() {
@@ -305,6 +306,10 @@ io.on('connection', (socket) => {
         }
         if (yeni.kisiSayisi !== undefined) {
             ayarlar.kisiSayisi = Math.max(2, Math.min(8, parseInt(yeni.kisiSayisi, 10) || 8));
+        }
+        if (yeni.oyuncuHizi !== undefined) {
+            const h = parseFloat(yeni.oyuncuHizi);
+            if (!isNaN(h)) ayarlar.oyuncuHizi = Math.max(0.8, Math.min(2.0, h));
         }
         lobiYayinla();
     });
